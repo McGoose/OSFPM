@@ -227,7 +227,9 @@ export async function serverId(
  * user's sessions in bulk (a password change, removing the authenticator app, a
  * recovery-code sign-in, disabling the user, revoking a passkey), so that a token being
  * made, which holds the row `key-share` and reads its session afterwards, waits for it
- * and finds the session ended. `key-share` is the weakest: it
+ * and finds the session ended. A service that changes how a person signs in reads its
+ * calling session the same way, under the lock it holds (`requireLiveSession`).
+ * `key-share` is the weakest: it
  * conflicts only with `update`, so it queues behind a writer that holds the row
  * `FOR UPDATE` and nothing else, and any number of writers hold it at once. A writer
  * that only has to be ordered after the use of a reset link takes it, as the services

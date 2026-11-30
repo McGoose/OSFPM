@@ -33,7 +33,6 @@ import {
   apiToken,
   orgMembership,
   permission,
-  session,
   settingValue,
   user,
   type ApiTokenAccess,
@@ -62,9 +61,10 @@ import {
   TokenReadOnlyScopeError,
   type ApiTokenFailureReason,
 } from './api-token-errors.js';
-import { AuthInputError, AuthStateError } from './errors.js';
+import { AuthInputError } from './errors.js';
 import { uncoveredPermissions } from './escalation.js';
 import {
+  requireLiveSession,
   SESSION_DEFAULTS,
   SESSION_USER_COLUMNS,
   type SessionUser,
@@ -551,41 +551,6 @@ async function insertWithFreshToken(
 }
 
 /**
- * Refuses unless `sessionId` is a session of `userId` that is live at `now`: not
- * revoked and not past its idle or absolute end, as `validateSession` reads it. Called
- * with the person's user row held (`FOR KEY SHARE`), after any use of their admin reset
- * link has finished, so a session a reset revoked is seen as revoked: the statement runs
- * after the wait, and PostgreSQL reads what has been committed by then. The answer is the
- * same for a session that ended, one that is another person's, and one that is not there.
- *
- * @throws AuthStateError `session-ended`.
- */
-async function requireLiveSession(
-  tx: Tx,
-  userId: string,
-  sessionId: string,
-  now: Date,
-): Promise<void> {
-  if (typeof sessionId !== 'string' || !UUID_SHAPE.test(sessionId)) {
-    throw new AuthStateError('session-ended');
-  }
-  const [live] = await tx
-    .select({ id: session.id })
-    .from(session)
-    .where(
-      and(
-        eq(session.id, sessionId),
-        eq(session.userId, userId),
-        isNull(session.revokedAt),
-        gt(session.idleExpiresAt, now),
-        gt(session.absoluteExpiresAt, now),
-      ),
-    )
-    .limit(1);
-  if (live === undefined) throw new AuthStateError('session-ended');
-}
-
-/**
  * Makes a personal API token for the person asking, and returns it with the token, which
  * exists nowhere else: the caller shows it once. Needs `api:tokens` in the organisation,
  * and the organisation's switch for personal tokens on (`ApiTokensDisabledError`). The
@@ -648,8 +613,9 @@ export async function createApiToken(
       // Before the switches are read, so this cannot race a switch being turned off.
       await lockOrganisationChanges(inner, organisationId);
       // The person's row, after the counter and before anything of the token's
-      // (CLAUDE.md, Data rules). `useAccessReset` holds it `FOR UPDATE`, which this
-      // waits for, so what the session check reads next is what the reset left.
+      // (CLAUDE.md, Data rules). Every service that ends their sessions in bulk, a use
+      // of their reset link among them, holds it `FOR UPDATE`, which this waits for,
+      // so what the session check reads next is what that service left.
       await lockUser(inner, actor.userId, { strength: 'key-share' });
       await requireLiveSession(inner, actor.userId, actor.sessionId, now);
       const switches = await readApiTokenSwitches(inner, organisationId);

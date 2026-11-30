@@ -21,7 +21,12 @@ import {
 import { DecryptionError } from '../keys/errors.js';
 import { AuthStateError } from './errors.js';
 import { checkCurrentPassword } from './password-service.js';
-import { promoteSession, revokeUserSessions } from './sessions.js';
+import {
+  promoteSession,
+  requireLiveSession,
+  revokeUserSessions,
+  type CallingSession,
+} from './sessions.js';
 import {
   AUTH_AUDIT,
   guardedAuth,
@@ -245,21 +250,28 @@ export type EnrolTotpResult =
  * The secret is stored sealed with the current key of `dataKeys` and bound to this
  * user's row. Audited as `auth.totp-enrolled`, never with the secret.
  *
+ * `session` is the session the call is made from. When given, it is read again
+ * under the user lock (`requireLiveSession`), so a request let in before the
+ * session ended stores nothing. A system caller has none.
+ *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one, `installation-missing` before the
- * installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export function enrolTotp(
   tx: Tx,
   userId: string,
-  options: { now: Date; dataKeys: DataKeyRing },
+  options: { now: Date; dataKeys: DataKeyRing; session?: CallingSession },
 ): Promise<EnrolTotpResult> {
-  const { now, dataKeys } = options;
+  const { now, dataKeys, session } = options;
   return guardedAuth('totp_credential', 'insert', () =>
     tx.transaction(async (inner): Promise<EnrolTotpResult> => {
       const locked = await lockUser(inner, userId);
+      if (session !== undefined) {
+        await requireLiveSession(inner, userId, session.id, now);
+      }
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }
@@ -354,7 +366,9 @@ export type ConfirmTotpResult =
  * Finishes setting up an authenticator app: checks the first code the app
  * shows, from the same window as a sign-in, and confirms the secret. The
  * step of that code is used up, so it cannot be used to sign in. A wrong code
- * changes nothing and writes nothing. A `recovery` session in `session` becomes
+ * changes nothing and writes nothing. `session` is the session making the change:
+ * it is read again under the user lock (`requireLiveSession`), and if it is a
+ * `recovery` one by then, whatever the caller passes in as its scope, it becomes
  * `full` (SC-10): the user has set a new way to sign in. Audited as
  * `auth.totp-confirmed`. Other sessions stay: the user added a factor, they did
  * not weaken one. A pending secret that cannot be opened with `dataKeys` is
@@ -366,7 +380,8 @@ export type ConfirmTotpResult =
  * audited, because no secret was guessed.
  *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
@@ -384,6 +399,10 @@ export function confirmTotp(
   return guardedAuth('totp_credential', 'update', () =>
     tx.transaction(async (inner): Promise<ConfirmTotpResult> => {
       const locked = await lockUser(inner, userId);
+      const scope =
+        input.session === undefined
+          ? undefined
+          : await requireLiveSession(inner, userId, input.session.id, now);
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }
@@ -437,7 +456,7 @@ export function confirmTotp(
         details: {},
         occurredAt: now,
       });
-      if (input.session?.scope === 'recovery') {
+      if (input.session !== undefined && scope === 'recovery') {
         await promoteSession(inner, input.session.id, {
           trigger: 'totp-confirmed',
           now,
@@ -470,8 +489,13 @@ export type RemoveTotpResult =
  * revoked (the one in `session` is kept), because the second step is gone.
  * Audited as `auth.totp-removed`.
  *
+ * `session` is the session making the change. When given, it is read again under
+ * the user lock (`requireLiveSession`), so a request let in before it ended removes
+ * nothing and guesses no password.
+ *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
@@ -490,6 +514,9 @@ export function removeTotp(
     tx.transaction(async (inner): Promise<RemoveTotpResult> => {
       // FOR UPDATE: this ends the user's other sessions (see `setPassword`).
       const locked = await lockUser(inner, userId, { strength: 'update' });
+      if (input.session !== undefined) {
+        await requireLiveSession(inner, userId, input.session.id, now);
+      }
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }

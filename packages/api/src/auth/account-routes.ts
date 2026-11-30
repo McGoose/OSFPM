@@ -61,6 +61,11 @@ const password = z.string().max(4096);
  * and is never returned again, logged or audited (CLAUDE.md, Privacy rule).
  * Changing the password or removing the authenticator ends the user's other
  * sessions.
+ *
+ * Every one passes the session the request came in on to the service, which reads
+ * it again under the user's row lock: a session that ended after the request was
+ * let in, such as one whose body arrived slowly, is a 401 and changes nothing
+ * (SEC-01a, SIGNIN-1).
  */
 export const accountRoutes: FastifyPluginAsyncZod = (app) => {
   app.put(
@@ -138,8 +143,9 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const result = await enrolTotp(app.db.db, user.id, {
+        session: { id: session.id },
         now: context.clock(),
         dataKeys: app.serverKeys.get().dataKeys,
       });
@@ -256,8 +262,9 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const codes = await generateRecoveryCodes(app.db.db, user.id, {
+        session: { id: session.id },
         now: context.clock(),
       });
       reply.header('cache-control', 'no-store');

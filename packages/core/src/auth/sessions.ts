@@ -141,6 +141,17 @@ const MAX_USER_AGENT_SUMMARY = 200;
 /** A real token is 43 characters; anything this long is not one and is not hashed. */
 const MAX_TOKEN_LENGTH = 256;
 
+/** What a UUID looks like, so a value that is not one never reaches a `uuid` column. */
+const UUID_SHAPE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The session a request came in on, as a service that changes how a person signs in
+ * is told it. Only the id counts: the service reads the session again itself
+ * (`requireLiveSession`), so nothing the caller says about it is trusted.
+ */
+export type CallingSession = { readonly id: string };
+
 const addMs = (date: Date, ms: number) => new Date(date.getTime() + ms);
 const earlier = (a: Date, b: Date) => (a.getTime() <= b.getTime() ? a : b);
 
@@ -358,6 +369,50 @@ export async function validateSession(
 }
 
 /**
+ * Refuses unless `sessionId` is a session of `userId` that is live at `now` (not
+ * revoked and not past its idle or absolute end, as `validateSession` reads it), and
+ * answers the scope the session has now. A request is checked once, when it is let
+ * in, and its session may end before its work is done: a password change, a
+ * recovery-code sign-in or an admin reset link ended it while the body was still
+ * arriving (SEC-01a, SIGNIN-1). So a service that changes how a person signs in, or
+ * makes a token for them, calls this right after it has taken the person's user row
+ * (`lockUser`). Every service that ends sessions in bulk holds that row `FOR UPDATE`,
+ * so this waits for it and then reads what it left. The answer is the same for a
+ * session that ended, one that is another person's and one that is not there. Takes
+ * no lock of its own and checks no permission.
+ *
+ * @throws AuthStateError `session-ended`.
+ * @throws RecordWriteError when the database fails; it carries the SQLSTATE only.
+ */
+export function requireLiveSession(
+  tx: Tx,
+  userId: string,
+  sessionId: string,
+  now: Date,
+): Promise<SessionScope> {
+  return guardedAuth('session', 'select', async () => {
+    if (typeof sessionId !== 'string' || !UUID_SHAPE.test(sessionId)) {
+      throw new AuthStateError('session-ended');
+    }
+    const [live] = await tx
+      .select({ scope: session.scope })
+      .from(session)
+      .where(
+        and(
+          eq(session.id, sessionId),
+          eq(session.userId, userId),
+          isNull(session.revokedAt),
+          gt(session.idleExpiresAt, now),
+          gt(session.absoluteExpiresAt, now),
+        ),
+      )
+      .limit(1);
+    if (live === undefined) throw new AuthStateError('session-ended');
+    return live.scope;
+  });
+}
+
+/**
  * Revokes one session. Returns true when it was live and is now revoked, false
  * when there is no such session or it was already revoked, and the answer is
  * the same for both. Audited as `auth.session-revoked` with the reason.
@@ -412,8 +467,9 @@ export async function revokeSession(
  * as every service that ends sessions in bulk does. Making a personal API token holds
  * that row `FOR KEY SHARE` and reads its session afterwards, and only `FOR UPDATE`
  * conflicts with that, so with it a token is never made from a session this call
- * ended. This function does not take the lock itself: the caller takes it first,
- * before it judges anything else (CLAUDE.md, Data rules).
+ * ended, and no service that changes how the person signs in acts for one either
+ * (`requireLiveSession`). This function does not take the lock itself: the caller
+ * takes it first, before it judges anything else (CLAUDE.md, Data rules).
  *
  * @throws AuthInputError `reason` when the reason is not in
  * `SESSION_REVOKE_REASONS`.

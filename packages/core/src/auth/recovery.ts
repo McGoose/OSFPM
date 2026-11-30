@@ -3,7 +3,12 @@ import { recoveryCode, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
 import { AuthStateError } from './errors.js';
 import { findLoginUser } from './login-user.js';
-import { revokeUserSessions, type SessionUser } from './sessions.js';
+import {
+  requireLiveSession,
+  revokeUserSessions,
+  type CallingSession,
+  type SessionUser,
+} from './sessions.js';
 import {
   AUTH_AUDIT,
   guardedAuth,
@@ -41,21 +46,32 @@ export const RECOVERY_CODE_COUNT = 10;
  * row lock, so two requests at once leave one set of ten, not twenty. Audited
  * as `auth.recovery-codes-generated` with the count and no code.
  *
+ * `session` is the session the call is made from. When given, it is read again
+ * under the user lock (`requireLiveSession`), so a request let in before the
+ * session ended makes no codes. A system caller has none.
+ *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `installation-missing` before the installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export function generateRecoveryCodes(
   tx: Tx,
   userId: string,
-  options: { now: Date; actor?: AuthActor },
+  options: { now: Date; actor?: AuthActor; session?: CallingSession },
 ): Promise<string[]> {
-  const { now } = options;
+  const { now, session } = options;
   return guardedAuth('recovery_code', 'insert', () =>
     // A savepoint: a failure leaves the old set in place and no event.
     tx.transaction(async (inner) => {
-      await lockUser(inner, userId);
+      const locked = await lockUser(inner, userId);
+      if (session !== undefined) {
+        await requireLiveSession(inner, userId, session.id, now);
+      }
+      if (locked.status === 'disabled') {
+        throw new AuthStateError('user-disabled');
+      }
       const origin = await serverId(inner);
       const codes = Array.from(
         { length: RECOVERY_CODE_COUNT },
