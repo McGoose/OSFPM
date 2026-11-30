@@ -551,6 +551,63 @@ export function revokeInvite(
 }
 
 /**
+ * Revokes, as the system (`revoked_by_system`), every invite that `userId` made and
+ * that can still be used, in any organisation, and answers how many. For the use of
+ * an admin reset link (`useAccessReset`): whoever took an account over may have left
+ * themselves a way back in (SEC-01a, LINKS-1).
+ *
+ * The rows are read `FOR UPDATE SKIP LOCKED`, in id order, so this never waits for an
+ * invite row: the caller holds the person's user row, and a writer that holds a user
+ * row never waits for one (CLAUDE.md, Data rules: lock order). A row skipped because
+ * it is being used at that very moment, an accept that holds it, stays live and the
+ * accept still completes; that gap is accepted.
+ *
+ * Writes no audit event, because the caller's own event counts them, and checks no
+ * permission.
+ *
+ * @throws RecordWriteError when the database refuses a write; it carries the SQLSTATE
+ * and constraint name only.
+ */
+export function revokeInvitesMadeBy(
+  tx: Tx,
+  userId: string,
+  now: Date,
+): Promise<number> {
+  return guardedAuth('invite', 'update', async () => {
+    const live = await tx
+      .select({ id: invite.id })
+      .from(invite)
+      .where(
+        and(
+          eq(invite.createdBy, userId),
+          isNull(invite.usedAt),
+          isNull(invite.revokedAt),
+          gt(invite.expiresAt, now),
+        ),
+      )
+      .orderBy(asc(invite.id))
+      .for('update', { skipLocked: true });
+    if (live.length === 0) return 0;
+    await tx
+      .update(invite)
+      .set({
+        revokedAt: now,
+        revokedBySystem: true,
+        updatedAt: now,
+        updatedBy: null,
+        version: sql`${invite.version} + 1`,
+      })
+      .where(
+        inArray(
+          invite.id,
+          live.map((found) => found.id),
+        ),
+      );
+    return live.length;
+  });
+}
+
+/**
  * What the holder of a live token may be told about it: the organisation's name,
  * when the invite ends and whether it names an address (not which one). Checks no
  * permission: the token is the capability, and a web page calls this to show the

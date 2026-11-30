@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { AccessDeniedError } from '../access/access-denied-error.js';
 import {
   hasOrganisationPermission,
@@ -33,6 +33,7 @@ import { ADMINISTRATOR_ROLE_KEY } from './administrator-role.js';
 import { revokeApiTokensOfUser } from './api-tokens.js';
 import { AuthInputError, AuthStateError } from './errors.js';
 import { grantsOfMember, uncoveredPermissions } from './escalation.js';
+import { revokeInvitesMadeBy } from './invites.js';
 import {
   revokeUserSessions,
   SESSION_USER_COLUMNS,
@@ -113,8 +114,10 @@ import { generateToken, hashToken } from './tokens.js';
  * writer. After the user row a use revokes the person's sessions and their personal API
  * tokens (the token rows, in id order); the writers of tokens (`api-tokens.ts`) take the
  * acting person's row `FOR KEY SHARE` before any token row, in that same order, so they
- * cannot deadlock with a use, and a token is never made by a session the use ended. A
- * revoke takes only the link rows.
+ * cannot deadlock with a use, and a token is never made by a session the use ended. It
+ * then revokes the invites and links the person made, reading them with `SKIP LOCKED`
+ * so that, holding a user row, it never waits for an invite or a link row. A revoke
+ * takes only the link rows.
  *
  * Making a link takes the person's user row `FOR UPDATE` too: what it decides
  * depends on rows that point at the person (their memberships), and two links made
@@ -705,6 +708,53 @@ async function supersedeEarlierLinks(
 }
 
 /**
+ * Revokes, as the system (`revoked_by_system`), every reset link that `userId` made
+ * and that can still be used, and answers how many. For `useAccessReset`, which holds
+ * `userId`'s user row: whoever took an account over may have left themselves a way
+ * back in (SEC-01a, LINKS-1). The rows are read `FOR UPDATE SKIP LOCKED`, in id
+ * order, so this never waits for a link row while it holds a user row (CLAUDE.md,
+ * Data rules: lock order). A link skipped because it is being used at that very
+ * moment stays live and its use still completes; that gap is accepted. Writes no
+ * audit event: the use's own event counts them.
+ */
+async function revokeLinksMadeBy(
+  tx: Tx,
+  userId: string,
+  now: Date,
+): Promise<number> {
+  const live = await tx
+    .select({ id: accessReset.id })
+    .from(accessReset)
+    .where(
+      and(
+        eq(accessReset.createdBy, userId),
+        isNull(accessReset.usedAt),
+        isNull(accessReset.revokedAt),
+        gt(accessReset.expiresAt, now),
+      ),
+    )
+    .orderBy(asc(accessReset.id))
+    .for('update', { skipLocked: true });
+  if (live.length === 0) return 0;
+  await tx
+    .update(accessReset)
+    .set({
+      revokedAt: now,
+      revokedBySystem: true,
+      updatedAt: now,
+      updatedBy: null,
+      version: sql`${accessReset.version} + 1`,
+    })
+    .where(
+      inArray(
+        accessReset.id,
+        live.map((found) => found.id),
+      ),
+    );
+  return live.length;
+}
+
+/**
  * Makes a reset link for a member and returns it with its token, which exists
  * nowhere else: the caller builds the link from it and shows it once. Needs
  * `members:reset-access` in the organisation, and the rules for who may reset whom
@@ -1173,9 +1223,10 @@ class UseRolledBack extends Error {
  * system's rules for a link the system issued), and only then does
  * anything change: every session of the person is revoked, every live personal API
  * token of the person is revoked (reason `access-reset`, with the rows locked in id order
- * so it cannot deadlock with a switch being turned off), the password, the authenticator
- * and the recovery codes are deleted, the passkeys are revoked when the link says so, and
- * the link is marked used.
+ * so it cannot deadlock with a switch being turned off), the invites and reset links the
+ * person made are revoked (read with `SKIP LOCKED`, so no wait), the password, the
+ * authenticator and the recovery codes are deleted, the passkeys are revoked when the
+ * link says so, and the link is marked used.
  *
  * The passkeys are revoked, not deleted, as `revokePasskey` does it: a session may
  * point at the passkey that opened it, the credential id must stay taken, and the
@@ -1246,6 +1297,12 @@ async function runUse(
     'access-reset',
     now,
   );
+  // Nor a link they made, which could let whoever took the account over back in
+  // (SEC-01a, LINKS-1). Skip-locked: this holds a user row, so it waits for neither.
+  // A link or invite being used at this very moment is skipped and still goes
+  // through; that gap is accepted.
+  const invitesRevoked = await revokeInvitesMadeBy(tx, found.userId, now);
+  const resetLinksRevoked = await revokeLinksMadeBy(tx, found.userId, now);
   const passwordCleared =
     (
       await tx
@@ -1306,6 +1363,8 @@ async function runUse(
       userId: found.userId,
       sessionsRevoked,
       tokensRevoked,
+      invitesRevoked,
+      resetLinksRevoked,
       passwordCleared,
       totpRemoved,
       recoveryCodesRemoved,
@@ -1330,7 +1389,9 @@ async function runUse(
  * the link stays usable: locks the link and checks that it is live, locks the
  * person's user row, checks the rules for who may reset whom again (with the person
  * who made the link as the actor, or by the system's rules for a link the system
- * issued), revokes every session of the person, deletes
+ * issued), revokes every session of the person and their personal API tokens, revokes
+ * the invites and reset links the person made that can still be used (SEC-01a,
+ * LINKS-1; a row another transaction holds at that moment is skipped), deletes
  * their password, their authenticator secret and every recovery code, revokes every
  * passkey when the link says so, and marks the link used. Checks no permission: the
  * token is the capability. The caller then makes the session, with method `reset`,
@@ -1355,9 +1416,10 @@ async function runUse(
  * savepoint is undone and before the error is thrown: the caller catches it inside
  * its transaction and commits, so the event survives. Success is
  * `auth.access-reset-used` with the person's id, the number of sessions revoked, the
- * number of personal API tokens revoked, whether a password was cleared and an
- * authenticator removed, the number of recovery codes and of passkeys removed. Never the
- * token, a hash, a password or an address.
+ * number of personal API tokens revoked, the numbers of invites and reset links of
+ * theirs revoked, whether a password was cleared and an authenticator removed, the
+ * number of recovery codes and of passkeys removed. Never the token, a hash, a
+ * password or an address.
  *
  * @throws AccessResetInvalidError for a token that is no good or a rule that no
  * longer holds: one error for all, whatever the cause.
