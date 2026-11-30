@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { recoveryCode, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
+import { endApiTokensAfterSignInChange } from './api-tokens.js';
 import { AuthStateError } from './errors.js';
 import { findLoginUser } from './login-user.js';
 import {
@@ -181,8 +182,11 @@ export type RecoveryLoginResult =
  * `recovery-used` and, when there was any to end, one `auth.sessions-revoked`
  * event (`revokeUserSessions`): the person came in this way because they lost a
  * way to sign in, so a session that is not theirs may be live. It happens before
- * the session the route makes next, so that one is not ended, and a failed
- * attempt ends nothing.
+ * the session the route makes next, so that one is not ended. Every live personal
+ * API token of theirs ends too, with the same reason and one
+ * `auth.api-tokens-revoked` event when there was any
+ * (`endApiTokensAfterSignInChange`; SEC-01a, SIGNIN-4). A failed attempt ends
+ * nothing.
  *
  * A failure is audited as `auth.login-step-failed` with the method
  * `recovery` and a reason class, never the typed address or code. An unknown
@@ -245,6 +249,13 @@ export async function verifyRecoveryLogin(
         reason: 'recovery-used',
         now,
       });
+      // The tokens too: whoever read the codes or has the lost way in may have one.
+      await endApiTokensAfterSignInChange(
+        inner,
+        found.id,
+        'recovery-used',
+        now,
+      );
       return { ok: true, user: found };
     }),
   );

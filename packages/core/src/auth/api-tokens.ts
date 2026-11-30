@@ -971,9 +971,11 @@ async function revokeLiveTokens(
  * `useAccessReset`, in the same transaction and counted in its audit event), for the
  * admin command `revoke-sessions --include-api-tokens` (`admin-action`, recorded by
  * `revokeSessionsOfPerson` as one `auth.api-tokens-revoked` event; P-09a2, decision
- * D-81) and, when member management comes
- * (P-04b), for a membership that ends (`membership-ended`). A person whose access was
- * reset, or who left, must not keep a script that still works. Writes no audit event of
+ * D-81), for a recovery-code sign-in (`recovery-used`) and a replaced password
+ * (`password-changed`), both through `endApiTokensAfterSignInChange`, and, when member
+ * management comes (P-04b), for a membership that ends (`membership-ended`). A person
+ * whose access was reset, who changed how they sign in, or who left, must not keep a
+ * script that still works. Writes no audit event of
  * its own, and checks no permission: the caller has decided, and records the count.
  * Never touches a token that is already revoked or past its end. The caller holds the
  * person's user row `FOR UPDATE` (CLAUDE.md, Data rules), and the token rows are locked
@@ -991,13 +993,53 @@ export function revokeApiTokensOfUser(
   userId: string,
   reason: Extract<
     ApiTokenRevokeReason,
-    'access-reset' | 'membership-ended' | 'admin-action'
+    | 'access-reset'
+    | 'membership-ended'
+    | 'admin-action'
+    | 'recovery-used'
+    | 'password-changed'
   >,
   now: Date,
 ): Promise<number> {
   return guardedAuth('api_token', 'update', () =>
     revokeLiveTokens(tx, eq(apiToken.userId, userId), reason, null, now),
   );
+}
+
+/**
+ * Ends every live token of a person who just changed how they sign in, a
+ * recovery-code sign-in (`recovery-used`) or a replaced password
+ * (`password-changed`), and, when it ended any, writes one `auth.api-tokens-revoked`
+ * event from that person with the reason and the count, and nothing that names a token
+ * (SEC-01a, SIGNIN-4): the way they came in, or the password they replaced, may be
+ * known to someone who made a token with it. Returns how many it ended. The caller
+ * holds the person's user row `FOR UPDATE` and has not taken a token row (CLAUDE.md,
+ * Data rules: lock order). Checks no permission.
+ *
+ * @throws RecordWriteError when the database refuses a write; it carries the SQLSTATE
+ * and constraint name only.
+ */
+export async function endApiTokensAfterSignInChange(
+  tx: Tx,
+  userId: string,
+  reason: Extract<ApiTokenRevokeReason, 'recovery-used' | 'password-changed'>,
+  now: Date,
+): Promise<number> {
+  const count = await revokeApiTokensOfUser(tx, userId, reason, now);
+  if (count > 0) {
+    await guardedAuth('audit_event', 'insert', () =>
+      recordAuthAudit(tx, {
+        category: AUTH_AUDIT.apiTokensRevoked,
+        action: 'revoke-all',
+        actor: { type: 'user', id: userId },
+        targetType: 'user',
+        targetId: userId,
+        details: { reason, count },
+        occurredAt: now,
+      }),
+    );
+  }
+  return count;
 }
 
 /**

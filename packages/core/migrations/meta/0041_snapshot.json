@@ -1,5 +1,5 @@
 {
-  "id": "fe26c870-2e4b-4a4b-b6c9-bcab9b8b3b5b",
+  "id": "5faee6ae-5a32-4188-ba23-810926c9486a",
   "prevId": "85a30d2f-2317-4d33-b88b-3efe9ec81bd3",
   "version": "7",
   "dialect": "postgresql",
@@ -1656,7 +1656,7 @@
         },
         "api_token_revoke_reason_check": {
           "name": "api_token_revoke_reason_check",
-          "value": "\"api_token\".\"revoke_reason\" is null or \"api_token\".\"revoke_reason\" in ('manual', 'switch-off', 'access-reset', 'membership-ended', 'admin-action')"
+          "value": "\"api_token\".\"revoke_reason\" is null or \"api_token\".\"revoke_reason\" in ('manual', 'switch-off', 'access-reset', 'membership-ended', 'admin-action', 'recovery-used', 'password-changed')"
         },
         "api_token_revoker_check": {
           "name": "api_token_revoker_check",

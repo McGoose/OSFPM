@@ -6,6 +6,7 @@ import {
   type SessionScope,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
+import { endApiTokensAfterSignInChange } from './api-tokens.js';
 import { AuthStateError } from './errors.js';
 import { findLoginUser } from './login-user.js';
 import { hashPassword, verifyPassword } from './password.js';
@@ -303,8 +304,13 @@ export type SetPasswordResult =
  * On success the password is hashed with Argon2id from the normalised text,
  * `must_change` is cleared, every other session of the user is revoked (the
  * one in `session` is kept; with none given, all are), and a `recovery` session
- * becomes `full` (SC-10). Audited as `auth.password-set`, with whether it was
- * the first and whether it cleared `must_change`, and never the password.
+ * becomes `full` (SC-10). When it replaces a password, every live personal API
+ * token of the user is revoked too (reason `password-changed`, one
+ * `auth.api-tokens-revoked` event when there was any;
+ * `endApiTokensAfterSignInChange`, SEC-01a, SIGNIN-4): the old password may have
+ * been read by someone who made one. A first password revokes no token. Audited
+ * as `auth.password-set`, with whether it was the first and whether it cleared
+ * `must_change`, and never the password.
  *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
  * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
@@ -417,6 +423,16 @@ export function setPassword(
           : { exceptSessionId: input.session.id }),
         now,
       });
+      // A password that is replaced may have been read, and used to make a token.
+      // A first password replaces nothing.
+      if (credential !== undefined) {
+        await endApiTokensAfterSignInChange(
+          inner,
+          userId,
+          'password-changed',
+          now,
+        );
+      }
       if (input.session !== undefined && scope === 'recovery') {
         await promoteSession(inner, input.session.id, {
           trigger: 'password-set',

@@ -287,9 +287,10 @@ describe.skipIf(postgres === undefined)(
           (tx) => make(tx, person.userId, person.ends),
           (tx) => person.run(tx),
         );
-        // The token was made while its session was live, so it stands; the revocation
-        // came second because it waited for the make, which a lock that does not conflict
-        // with the make's key-share lock would not have done.
+        // The token was made while its session was live. The revocation came second
+        // because it waited for the make, which a lock that does not conflict with the
+        // make's key-share lock would not have done. A password change and a recovery
+        // sign-in then revoke the token itself; the others leave it.
         const made = valueOf<Awaited<ReturnType<typeof make>>>(outcomes[0]);
         expect(outcomes[1].status).toBe('fulfilled');
         expect((await tokensOf(person.userId)).map((row) => row.id)).toEqual([
