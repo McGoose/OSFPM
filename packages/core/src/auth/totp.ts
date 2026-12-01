@@ -640,7 +640,7 @@ export function resealTotpSecrets(
         const [done] = await inner
           .update(totpCredential)
           .set({
-            secret: dataKeys.encrypt(plain, secretAad(row.userId)),
+            secret: row.secret,
             updatedAt: now,
           })
           .where(
