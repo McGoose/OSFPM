@@ -36,7 +36,7 @@ const MAX_DISPLAY_NAME_LENGTH = 200;
  * insists on, and no control character, which the database could not store or
  * should not (SEC-01a, HTTP-7).
  */
-const EMAIL_SHAPE = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
 
 /**
  * True when `email`, already normalised (`normaliseEmail`), is shaped like an

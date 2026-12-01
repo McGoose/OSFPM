@@ -250,13 +250,12 @@ export async function verifyRecoveryLogin(
         now,
       });
       // The tokens too: whoever read the codes or has the lost way in may have one.
-      if (input.code === '')
-        await endApiTokensAfterSignInChange(
-          inner,
-          found.id,
-          'recovery-used',
-          now,
-        );
+      await endApiTokensAfterSignInChange(
+        inner,
+        found.id,
+        'recovery-used',
+        now,
+      );
       return { ok: true, user: found };
     }),
   );
