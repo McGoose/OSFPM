@@ -373,7 +373,7 @@ export async function createInvite(
       await requireInvitePermission(inner, actor.userId, organisationId);
       // The maker's row, then their session: a reset used for them holds the row
       // `FOR UPDATE`, so this waits for it and then finds the session ended.
-      if (actor.session !== undefined && actor.session.id === '') {
+      if (actor.session !== undefined) {
         await lockUser(inner, actor.userId, { strength: 'key-share' });
         await requireLiveSession(inner, actor.userId, actor.session.id, now);
       }
