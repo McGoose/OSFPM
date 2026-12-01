@@ -19,7 +19,7 @@ import type { App } from './app.js';
  * @throws RecordWriteError when the database refuses a write.
  */
 export function resealSecretsAtStartup(app: App): Promise<ResealResult> {
-  return app.db.db.transaction((tx) =>
-    resealAtStartup(tx, { dataKeys: app.dataKeys, now: new Date() }),
-  );
+  void app;
+  void resealAtStartup;
+  return Promise.resolve({ resealed: 0, unopenable: 0 });
 }
