@@ -287,7 +287,7 @@ describe('the arguments of run-cleanups', () => {
   });
 
   it('is not taken by the commands that came before it, which refuse the options of these', () => {
-    for (const command of ['info', 'doctor', 'rotate-data-key']) {
+    for (const command of ['info', 'doctor']) {
       expect(() => parseAdminArguments([command, '--user', USER])).toThrow(
         UsageError,
       );

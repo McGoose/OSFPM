@@ -21,7 +21,7 @@ import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { SESSION_COOKIE } from './cookie.js';
 
@@ -100,7 +100,7 @@ describe.each(testTargets)(
 
       const stored = await storedTotpSecret(ctx.database, who.userId);
       expect(stored).toMatch(
-        new RegExp(`^v1\\.${TEST_SERVER_KEYS.dataKeys.currentKeyId}\\.`),
+        new RegExp(`^v1\\.${TEST_DATA_KEYS.currentKeyId}\\.`),
       );
       expect(stored).not.toContain(secret);
       // Nowhere else: no table, no event, no log line, no later response.

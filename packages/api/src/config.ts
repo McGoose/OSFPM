@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  DataKeyRing,
+  SECRET_KEY_BYTES,
+} from '@osfpm/core/src/keys/data-keys.js';
 
 /** The log levels the server accepts. `silent` turns logging off. */
 export const LOG_LEVELS = [
@@ -25,13 +29,13 @@ export type Config = {
     | { readonly driver: 'postgres'; readonly url: string }
     | { readonly driver: 'pglite'; readonly dataDir: string };
   /**
-   * `OSFPM_KEYS_DIR`, made absolute: where the server keeps its identity key and
-   * its data keys, outside the database (spec, section Cryptography and keys).
-   * With PGlite it defaults to `<OSFPM_DATA_DIR>/keys`; with PostgreSQL it is
-   * required, so the database and its keys are never quietly in different places.
-   * It must be backed up with the database.
+   * The server's secret key, from `OSFPM_SECRET_KEY` or `OSFPM_SECRET_KEY_FILE`, and
+   * the previous one while the operator rotates it (`OSFPM_SECRET_KEY_PREVIOUS` or
+   * `..._FILE`): the ring that seals and opens authenticator secrets (spec, section
+   * Cryptography and keys; SIMPLIFY-1a). The key bytes are in the ring's private
+   * fields, so printing the configuration shows no key.
    */
-  readonly keysDir: string;
+  readonly dataKeys: DataKeyRing;
   readonly host: string;
   readonly port: number;
   readonly logLevel: LogLevel;
@@ -57,7 +61,9 @@ export type Config = {
 /**
  * The environment is not a valid configuration. The message lists each problem
  * by variable name and rule. It never repeats a value: `DATABASE_URL` holds a
- * password, and a data directory is a path.
+ * password, a data directory is a path, and the secret key is the one thing that
+ * must never be printed. The path of a secret key file is not repeated either: a
+ * key put in the wrong variable would be printed as one.
  */
 export class ConfigError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -167,15 +173,6 @@ const environmentSchema = z.object({
     .refine(isPostgresUrl, 'must be a postgres:// or postgresql:// URL')
     .optional(),
   OSFPM_DATA_DIR: z.string().optional(),
-  // Not a check that the path exists: the server makes it. A NUL byte can never
-  // be a path, and the message does not repeat the value.
-  OSFPM_KEYS_DIR: z
-    .string()
-    .refine(
-      (value) => !value.includes('\u0000'),
-      'must be a directory path without a NUL character',
-    )
-    .optional(),
   HOST: z.string().default('127.0.0.1'),
   // Plain digits only: `Number()` would also take '  ' (as 0, a random port),
   // '1e3', ' 80 ' and '0x50'. 0 lets the operating system pick a free port,
@@ -231,20 +228,136 @@ const environmentSchema = z.object({
 const VARIABLES = Object.keys(environmentSchema.shape);
 
 /**
+ * The four variables that hold or name the secret key. `loadConfig` deletes them
+ * from the environment it was given once it has read them, so nothing started later
+ * (a child process, a logger that dumps the environment) can see the key.
+ */
+const SECRET_KEY_VARIABLES = [
+  'OSFPM_SECRET_KEY',
+  'OSFPM_SECRET_KEY_FILE',
+  'OSFPM_SECRET_KEY_PREVIOUS',
+  'OSFPM_SECRET_KEY_PREVIOUS_FILE',
+] as const;
+
+/** A secret key is 32 bytes, so 44 characters of base64; this bounds what is decoded, whatever a file holds. */
+const MAX_SECRET_KEY_TEXT = 128;
+
+/**
+ * The 32 bytes a base64 text stands for, or `undefined` when it is not exactly
+ * that. Canonical standard base64 only: the text must be what the bytes encode to,
+ * so text with stray characters, a missing pad or a different alphabet is refused
+ * and not quietly read as something else. Trailing whitespace and a final newline
+ * are ignored (a Docker secret file ends with one).
+ */
+function decodeSecretKey(text: string): Buffer | undefined {
+  const trimmed = text.trimEnd();
+  if (trimmed.length === 0 || trimmed.length > MAX_SECRET_KEY_TEXT) {
+    return undefined;
+  }
+  const bytes = Buffer.from(trimmed, 'base64');
+  if (
+    bytes.length !== SECRET_KEY_BYTES ||
+    bytes.toString('base64') !== trimmed
+  ) {
+    bytes.fill(0);
+    return undefined;
+  }
+  return bytes;
+}
+
+/**
+ * One secret key from its pair of variables: the value itself, or the path of a
+ * file that holds it. Exactly one form, or none when `required` is false. Every
+ * problem is added to `problems` by variable name and rule; no value, no key and
+ * no file content is ever in one, and neither is the path.
+ */
+function readSecretKey(
+  env: Readonly<Record<string, string | undefined>>,
+  names: { readonly value: string; readonly file: string },
+  required: boolean,
+  readFile: (path: string) => string,
+  problems: string[],
+): Buffer | undefined {
+  const value = env[names.value];
+  const file = env[names.file];
+  const hasValue = value !== undefined && value !== '';
+  const hasFile = file !== undefined && file !== '';
+  if (hasValue && hasFile) {
+    problems.push(
+      `${names.value} and ${names.file} are both set: set ${required ? 'exactly' : 'at most'} one`,
+    );
+    return undefined;
+  }
+  if (!hasValue && !hasFile) {
+    if (required) {
+      problems.push(
+        `Set ${names.value} (32 random bytes in base64, made with openssl rand -base64 32) or ${names.file} (the path of a file that holds it, such as a Docker secret)`,
+      );
+    }
+    return undefined;
+  }
+  if (hasValue) {
+    const key = decodeSecretKey(value);
+    if (key === undefined) {
+      problems.push(
+        `${names.value}: must be 32 random bytes in base64, such as the output of openssl rand -base64 32`,
+      );
+    }
+    return key;
+  }
+  let text: string;
+  try {
+    text = readFile(file!);
+  } catch {
+    // The system's message quotes the path, and the path may be a key in the wrong variable.
+    problems.push(`${names.file}: the file it names could not be read`);
+    return undefined;
+  }
+  const key = decodeSecretKey(text);
+  if (key === undefined) {
+    problems.push(
+      `${names.file}: the file must hold 32 random bytes in base64, such as the output of openssl rand -base64 32`,
+    );
+  }
+  return key;
+}
+
+/**
  * Reads and validates the configuration from `env` (the process environment
  * by default). Exactly one of `DATABASE_URL` (PostgreSQL) or `OSFPM_DATA_DIR`
- * (PGlite, for small installs) must be set. `OSFPM_KEYS_DIR`, where the server's
- * keys live, is required with `DATABASE_URL` and defaults to `<OSFPM_DATA_DIR>/keys`
- * with PGlite. `OSFPM_PUBLIC_URL` must be set too, and it
+ * (PGlite, for small installs) must be set. Exactly one of `OSFPM_SECRET_KEY` (32
+ * random bytes in base64) or `OSFPM_SECRET_KEY_FILE` (a file that holds the same,
+ * for Docker secrets) must be set too; `OSFPM_SECRET_KEY_PREVIOUS` or
+ * `OSFPM_SECRET_KEY_PREVIOUS_FILE` may be, at most one, for a rotation, and must
+ * differ from the current key. `OSFPM_PUBLIC_URL` must be set too, and it
  * is an origin: `https://…`, or `http://localhost` or `http://127.0.0.1`, with no
  * path other than one slash, no query and no fragment. An empty variable counts as
  * not set, so an `.env` file may list a variable it leaves blank.
+ *
+ * The four secret key variables are deleted from `env` before this returns, whether
+ * or not the configuration was valid, so nothing started later sees the key. The
+ * object it is given is changed: a caller that calls it again needs the variables
+ * again, or the settings it keeps from the first call. `readFile` reads a key file
+ * as text (synchronously: this runs before the server starts); tests pass their own.
  *
  * @throws ConfigError listing every problem found. The server entry prints it
  * and stops. Values are never part of the message.
  */
 export function loadConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Record<string, string | undefined> = process.env,
+  readFile: (path: string) => string = (path) => readFileSync(path, 'utf8'),
+): Config {
+  try {
+    return readConfig(env, readFile);
+  } finally {
+    for (const name of SECRET_KEY_VARIABLES) delete env[name];
+  }
+}
+
+/** `loadConfig` without the cleanup. */
+function readConfig(
+  env: Readonly<Record<string, string | undefined>>,
+  readFile: (path: string) => string,
 ): Config {
   const raw: Record<string, string> = {};
   for (const name of VARIABLES) {
@@ -270,14 +383,34 @@ export function loadConfig(
       'Set DATABASE_URL (PostgreSQL) or OSFPM_DATA_DIR (PGlite, for small installs)',
     );
   }
-  // The keys must travel with the database. With PGlite they sit beside it by
-  // default; with PostgreSQL nothing says where, so the operator must.
-  if (hasUrl && !hasDataDir && raw.OSFPM_KEYS_DIR === undefined) {
+  const current = readSecretKey(
+    env,
+    { value: 'OSFPM_SECRET_KEY', file: 'OSFPM_SECRET_KEY_FILE' },
+    true,
+    readFile,
+    problems,
+  );
+  const previous = readSecretKey(
+    env,
+    {
+      value: 'OSFPM_SECRET_KEY_PREVIOUS',
+      file: 'OSFPM_SECRET_KEY_PREVIOUS_FILE',
+    },
+    false,
+    readFile,
+    problems,
+  );
+  if (current !== undefined && previous?.equals(current) === true) {
     problems.push(
-      'OSFPM_KEYS_DIR: is required with DATABASE_URL: the directory for the server keys, which must be backed up with the database',
+      'OSFPM_SECRET_KEY_PREVIOUS: must differ from the current key',
     );
   }
-  if (!parsed.success || problems.length > 0) throw new ConfigError(problems);
+  if (!parsed.success || problems.length > 0) {
+    // The key bytes are not kept: a failed configuration holds no key.
+    current?.fill(0);
+    previous?.fill(0);
+    throw new ConfigError(problems);
+  }
 
   const values = parsed.data;
   return {
@@ -285,10 +418,7 @@ export function loadConfig(
       values.DATABASE_URL !== undefined
         ? { driver: 'postgres', url: values.DATABASE_URL }
         : { driver: 'pglite', dataDir: values.OSFPM_DATA_DIR! },
-    keysDir:
-      values.OSFPM_KEYS_DIR !== undefined
-        ? resolve(values.OSFPM_KEYS_DIR)
-        : resolve(values.OSFPM_DATA_DIR!, 'keys'),
+    dataKeys: ringOf(current!, previous),
     host: values.HOST,
     port: values.PORT,
     logLevel: values.LOG_LEVEL,
@@ -297,4 +427,15 @@ export function loadConfig(
     autoMigrate: values.OSFPM_AUTO_MIGRATE,
     trustedProxies: values.OSFPM_TRUSTED_PROXIES,
   };
+}
+
+/** The ring of the two keys, after which the bytes read are overwritten: the ring holds its own copy. */
+function ringOf(current: Buffer, previous: Buffer | undefined): DataKeyRing {
+  const ring = new DataKeyRing({
+    current,
+    ...(previous === undefined ? {} : { previous }),
+  });
+  current.fill(0);
+  previous?.fill(0);
+  return ring;
 }

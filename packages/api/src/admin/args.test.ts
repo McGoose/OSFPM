@@ -5,15 +5,9 @@ import { runCommand } from './test-support.js';
 
 describe('the arguments of the admin command line', () => {
   it.each([
-    [['info'], { command: 'info', json: false, confirmNewIdentity: false }],
-    [
-      ['info', '--json'],
-      { command: 'info', json: true, confirmNewIdentity: false },
-    ],
-    [
-      ['--json', 'doctor'],
-      { command: 'doctor', json: true, confirmNewIdentity: false },
-    ],
+    [['info'], { command: 'info', json: false }],
+    [['info', '--json'], { command: 'info', json: true }],
+    [['--json', 'doctor'], { command: 'doctor', json: true }],
   ])('reads %j', (argv, expected) => {
     expect(parseAdminArguments(argv)).toEqual(expected);
   });
@@ -29,41 +23,34 @@ describe('the arguments of the admin command line', () => {
     [[], 'No command was given.'],
     [['info', 'doctor'], 'Give one command at a time.'],
     [['rotate'], 'That is not a command.'],
+    // The commands that managed key files and the identity key are gone (SIMPLIFY-1a).
+    [['rotate-data-key'], 'That is not a command.'],
+    [['accept-data-key-loss'], 'That is not a command.'],
+    [['new-identity'], 'That is not a command.'],
     [['constructor'], 'That is not a command.'],
     [['__proto__'], 'That is not a command.'],
-    [
-      ['info', '--confirm-new-identity'],
-      'The command info does not take the option --confirm-new-identity.',
-    ],
   ])('refuses %j as a usage error: %s', (argv, message) => {
     expect(() => parseAdminArguments(argv)).toThrow(
       expect.objectContaining({ name: 'UsageError', message }) as Error,
     );
   });
 
-  it('reads --confirm-new-identity for new-identity, and for no other command', () => {
-    expect(
-      parseAdminArguments(['new-identity', '--confirm-new-identity']),
-    ).toEqual({
-      command: 'new-identity',
-      json: false,
-      confirmNewIdentity: true,
-    });
-    expect(parseAdminArguments(['new-identity'])).toMatchObject({
-      command: 'new-identity',
-      confirmNewIdentity: false,
-    });
-    for (const command of ['rotate-data-key', 'accept-data-key-loss']) {
-      expect(() =>
-        parseAdminArguments([command, '--confirm-new-identity']),
-      ).toThrow(UsageError);
-      expect(() => parseAdminArguments([command, '--json'])).toThrow(
-        UsageError,
+  it('does not know the three commands that managed key files and the identity key, nor the option of one of them', () => {
+    for (const command of [
+      'rotate-data-key',
+      'accept-data-key-loss',
+      'new-identity',
+    ]) {
+      expect(() => parseAdminArguments([command])).toThrow(
+        expect.objectContaining({
+          name: 'UsageError',
+          message: 'That is not a command.',
+        }) as Error,
       );
     }
-    expect(() => parseAdminArguments(['new-identity', '--json'])).toThrow(
-      UsageError,
-    );
+    expect(() =>
+      parseAdminArguments(['info', '--confirm-new-identity']),
+    ).toThrow(UsageError);
   });
 
   it('refuses an option nobody declared, naming it', () => {

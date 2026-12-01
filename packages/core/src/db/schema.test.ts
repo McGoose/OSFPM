@@ -994,16 +994,14 @@ describe.each(testTargets)('database schema on $name', (target) => {
         }
       });
 
-      it('installation has only its own five columns', async () => {
+      it('installation has only its own four columns, and no key column', async () => {
         const columns = await columnsOf(database, 'installation');
         expect([...columns.keys()].sort()).toEqual([
           'base_url',
           'created_at',
           'id',
-          'server_public_key',
           'setup_completed_at',
         ]);
-        expect(columns.get('server_public_key')?.nullable).toBe(true);
         expect(columns.get('setup_completed_at')).toMatchObject({
           type: TIMESTAMPTZ,
           nullable: true,

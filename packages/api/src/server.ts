@@ -1,8 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PermissionSyncError } from '@osfpm/core/src/access/permission-sync.js';
-import { ServerKeysError } from '@osfpm/core/src/keys/errors.js';
-import type { ServerKeys } from '@osfpm/core/src/keys/server-keys.js';
 import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import {
   DatabaseInUseError,
@@ -44,11 +42,6 @@ export type StartOptions = {
   readonly logStream?: LoggerSettings['stream'];
   /** Replaces the migration and the permission sync, to watch or fail them. */
   readonly startupSteps?: StartupSteps;
-  /**
-   * The server keys, for a test that swaps the start-up steps and so never runs the
-   * step that loads them. Only tests pass it; the server loads its keys at start-up.
-   */
-  readonly serverKeys?: ServerKeys;
   /** Replaces the waits between attempts while the database is unreachable. */
   readonly startupRetry?: StartupRetry;
   /**
@@ -125,7 +118,7 @@ async function quietly(action: () => PromiseLike<unknown>): Promise<void> {
  * restarted, or the session was ended), the lock is gone and an admin command could
  * run beside this server, so it logs one fatal line, shuts down exactly as on SIGTERM
  * and exits with code 1. The server therefore has to run under a supervisor with a
- * restart policy; the restart loads the keys again and takes the lock again.
+ * restart policy; the restart takes the lock again.
  *
  * The signal listeners stay registered through shutdown. With none left, Node
  * restores the default action, and a second Ctrl+C, or a supervisor sending
@@ -154,7 +147,7 @@ export async function startServer(
     // Runs only while the lock is held, so the app and `shutDown` exist by then. The
     // lock is gone with the connection, and an admin command that needs every server
     // stopped would no longer find this one, so the server stops as on SIGTERM and
-    // exits non-zero: a supervisor restarts it, and a restart loads the keys again.
+    // exits non-zero: a supervisor restarts it.
     onLost: (error) => {
       // A stop that a caller asked for has let go of the lock itself, or is about to.
       if (shuttingDown || stopping !== undefined) return;
@@ -179,7 +172,7 @@ export async function startServer(
     db: database,
     publicOrigin: config.publicOrigin,
     trustedProxies: config.trustedProxies,
-    ...(options.serverKeys ? { serverKeys: options.serverKeys } : {}),
+    dataKeys: config.dataKeys,
     logger: {
       level: config.logLevel,
       ...(options.logStream ? { stream: options.logStream } : {}),
@@ -207,7 +200,7 @@ export async function startServer(
   const startup = new AbortController();
   const ready = runStartup(
     app,
-    { autoMigrate: config.autoMigrate, keysDir: config.keysDir, inUse },
+    { autoMigrate: config.autoMigrate, inUse },
     options.startupSteps,
     {
       signal: startup.signal,
@@ -276,9 +269,7 @@ export async function startServer(
  * What the command-line entry prints when start-up fails, in `startServer` or
  * in the `ready` it returns. A
  * `PermissionSyncError` prints its own message and no stack: it names the
- * permission and the roles to fix, and holds no values. A `ServerKeysError` does
- * the same: its message is fixed text for the operator, and names the path of a
- * key file at most, never a key or what is in a file. So does a
+ * permission and the roles to fix, and holds no values. So does a
  * `DatabaseInUseError`, whose message names the PGlite lock file and the other
  * process's number and nothing more. Anything else prints
  * the error's class name and system code only, because driver messages can
@@ -286,7 +277,6 @@ export async function startServer(
  */
 export function describeStartupFailure(error: unknown): string {
   if (error instanceof PermissionSyncError) return error.message;
-  if (error instanceof ServerKeysError) return error.message;
   if (error instanceof DatabaseInUseError) return error.message;
   const code = (error as { code?: unknown } | null)?.code;
   return `The server could not start: ${errorClassName(error)}${typeof code === 'string' ? ` (${code})` : ''}`;

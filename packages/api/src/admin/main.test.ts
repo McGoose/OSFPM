@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { TEST_SECRET_KEY_BASE64 } from '@osfpm/core/src/keys/test-support.js';
 import { FAKE_DATABASE_URL } from './test-support.js';
 
 /**
@@ -26,7 +27,10 @@ function runProgram(args: string[], extra: Record<string, string> = {}) {
         // Empty counts as not set, so nothing from the machine running the tests gets in.
         DATABASE_URL: '',
         OSFPM_DATA_DIR: '',
-        OSFPM_KEYS_DIR: '',
+        OSFPM_SECRET_KEY: '',
+        OSFPM_SECRET_KEY_FILE: '',
+        OSFPM_SECRET_KEY_PREVIOUS: '',
+        OSFPM_SECRET_KEY_PREVIOUS_FILE: '',
         OSFPM_PUBLIC_URL: '',
         ...extra,
       },
@@ -45,8 +49,11 @@ describe('the admin command line as a program', () => {
 
     expect(run.code).toBe(0);
     expect(run.stdout).toContain('Usage: pnpm --filter @osfpm/api admin');
-    expect(run.stdout).toContain('rotate-data-key');
-    expect(run.stdout).toContain('new-identity --confirm-new-identity');
+    expect(run.stdout).toContain('OSFPM_SECRET_KEY');
+    // The key commands are gone from the usage text, with the key directory.
+    expect(run.stdout).not.toMatch(
+      /rotate-data-key|accept-data-key-loss|new-identity|OSFPM_KEYS_DIR/,
+    );
     expect(run.stderr).toBe('');
   });
 
@@ -71,12 +78,15 @@ describe('the admin command line as a program', () => {
       'DATABASE_URL and OSFPM_DATA_DIR are both set: set exactly one',
     );
     expect(run.stderr).toContain('OSFPM_PUBLIC_URL: is required');
+    // The secret key is read through the same settings, so it is asked for too.
+    expect(run.stderr).toContain('OSFPM_SECRET_KEY');
     expect(run.stderr).not.toContain('not-a-real-password-4711');
   });
 
   it('exits 1 and says why when the PGlite data directory holds no database, and makes nothing', () => {
     const run = runProgram(['doctor', '--json'], {
       OSFPM_DATA_DIR: 'does-not-exist-anywhere',
+      OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
       OSFPM_PUBLIC_URL: 'http://localhost:3000',
     });
 

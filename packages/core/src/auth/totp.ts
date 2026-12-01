@@ -6,7 +6,6 @@ import {
   isNull,
   like,
   lt,
-  notLike,
   or,
   sql,
 } from 'drizzle-orm';
@@ -47,13 +46,13 @@ import { recordLoginFailure } from './throttle.js';
  * check no permission: the route that calls them has already decided who may.
  * Pass the transaction handle, and the time as `now`.
  *
- * The stored secret is sealed with the server's data key (AES-256-GCM, see
+ * The stored secret is sealed with the server's secret key (AES-256-GCM, see
  * `src/keys/`), as `v1.<key id>.<nonce>.<ciphertext>`, and bound to its row: the
  * additional authenticated data is `totp_credential:<user id>`, so a value copied
  * to another user's row does not open (spec, section Cryptography and keys). A
  * database dump alone no longer gives anyone a user's codes. Every function that
- * reads or writes the secret takes the ring as `dataKeys`; the server loads it
- * once at start-up and passes it down.
+ * reads or writes the secret takes the ring as `dataKeys`; the server builds it
+ * once from its configuration (`OSFPM_SECRET_KEY`) and passes it down.
  */
 
 /**
@@ -154,7 +153,7 @@ export type VerifyTotpResult =
  * else: a code that is wrong or not six digits (spaces in the middle are fine), a
  * secret still being set up, a user with none, with one answer for all
  * (`code-incorrect`), and a stored secret the server cannot open
- * (`secret-undecryptable`: a data key that is gone, a sealed value copied from
+ * (`secret-undecryptable`: a secret key that is not the one that sealed it, a sealed value copied from
  * another row, a value that is still plain). The second reason is for the trail:
  * the caller must give the same answer for both.
  *
@@ -237,15 +236,16 @@ export type EnrolTotpResult =
  * because replacing it would switch the second step off without a password; it
  * has to be removed first (`removeTotp`, which asks for one).
  *
- * A confirmed secret that `dataKeys` cannot open (its key is gone, or it was changed
- * or copied from another row) does not block: it is replaced like an unconfirmed one,
+ * A confirmed secret that `dataKeys` cannot open (the secret key that sealed it is
+ * neither the current nor the previous one, or it was changed or copied from another
+ * row) does not block: it is replaced like an unconfirmed one,
  * and the audit event says why, with the reason `totp-undecryptable`. Nothing is lost
  * by it, because that secret can no longer check a code at all, and nothing is
  * given away: the caller already holds a session, which they got with a passkey, a
  * recovery code or a reset link, while a password alone cannot get past a secret
  * that cannot be opened (the sign-in answers the same 401 as for a wrong code). This
- * is how the people whose secrets an accepted loss of the data keys left unusable
- * set up their authenticator app again (P-09a1, decision D-78).
+ * is how the people whose secrets a lost or wrong secret key left unusable set up
+ * their authenticator app again (P-09a1, decision D-78; SIMPLIFY-1a).
  *
  * The secret is stored sealed with the current key of `dataKeys` and bound to this
  * user's row. Audited as `auth.totp-enrolled`, never with the secret.
@@ -560,16 +560,19 @@ export function removeTotp(
 export type TotpSecretCounts = {
   /** Stored in the sealed form (`v1.…`), whether or not this server can open it. */
   readonly sealed: number;
-  /** Still stored as plain base32: an install from before secrets were sealed that has not started since. */
+  /**
+   * Not in the sealed form: a value from before secrets were sealed on write (only
+   * a development database has one). The server no longer seals it, so it cannot be
+   * opened, like an `unopenable` one.
+   */
   readonly plain: number;
-  /** Sealed, and the ring cannot open it (its key is gone, or it was changed or copied). Part of `sealed`. */
+  /** Sealed, and the ring cannot open it (its key is not the current or the previous one, or it was changed or copied). Part of `sealed`. */
   readonly unopenable: number;
 };
 
 /**
  * Counts the authenticator secrets by state: sealed, plain, and sealed but not
- * openable with `dataKeys`. With no ring (`null`: the data keys are gone) every
- * sealed secret counts as not openable. Each sealed secret is opened to find out
+ * openable with `dataKeys`. Each sealed secret is opened to find out
  * and goes nowhere: only the counts leave, so the admin command line may print
  * them (CLAUDE.md, Privacy rule: a secret is never returned, logged or audited).
  * Pending, unconfirmed secrets count like confirmed ones. It writes nothing and
@@ -581,7 +584,7 @@ export type TotpSecretCounts = {
  */
 export function countTotpSecrets(
   tx: Tx,
-  dataKeys: DataKeyRing | null,
+  dataKeys: DataKeyRing,
 ): Promise<TotpSecretCounts> {
   return guardedAuth('totp_credential', 'read', async () => {
     const rows = await tx
@@ -596,10 +599,7 @@ export function countTotpSecrets(
         continue;
       }
       sealed += 1;
-      if (
-        dataKeys === null ||
-        openSecret(dataKeys, row.userId, row.secret) === null
-      ) {
+      if (openSecret(dataKeys, row.userId, row.secret) === null) {
         unopenable += 1;
       }
     }
@@ -670,78 +670,6 @@ export function resealTotpSecrets(
         if (done !== undefined) resealed += 1;
       }
       return { resealed, unopenable };
-    }),
-  );
-}
-
-/**
- * Seals every authenticator secret that is still stored as plain base32, with
- * the current key of `dataKeys`, in place, and answers how many it sealed. A row
- * is plain when its `secret` does not start with `v1.`, which a base32 secret
- * never does. Each is bound to its own user's row, as `enrolTotp` does it.
- *
- * Start-up calls it (`bindServerKeys`), in the transaction that holds the
- * `installation` row, because a migration may not change security state
- * (CLAUDE.md, Data rules) and a secret written before the keys existed has to be
- * sealed by the server that holds them. It rewrites only the `secret` column and
- * `updated_at`, with a conditional UPDATE on the value it read, so a row that
- * changed in between (an enrolment on a server that still ran the old code) is
- * left for the next start. A call that seals nothing writes nothing. One
- * `auth.totp-secrets-encrypted` event carries the count, never an id, a secret or
- * a key.
- *
- * Only server start-up calls this, before any request is served, so it checks no
- * permission.
- *
- * @throws RecordWriteError when the database refuses a write; it carries the
- * SQLSTATE and constraint name only, never a secret.
- */
-export function sealPlainTotpSecrets(
-  tx: Tx,
-  input: { dataKeys: DataKeyRing; now: Date },
-): Promise<number> {
-  const { dataKeys, now } = input;
-  return guardedAuth('totp_credential', 'update', () =>
-    // A savepoint: a failure leaves no half-sealed set and no event.
-    tx.transaction(async (inner) => {
-      const plain = await inner
-        .select({
-          id: totpCredential.id,
-          userId: totpCredential.userId,
-          secret: totpCredential.secret,
-        })
-        .from(totpCredential)
-        .where(notLike(totpCredential.secret, `${ENCRYPTED_PREFIX}%`))
-        .orderBy(asc(totpCredential.id));
-      let sealed = 0;
-      for (const row of plain) {
-        const [done] = await inner
-          .update(totpCredential)
-          .set({
-            secret: dataKeys.encrypt(row.secret, secretAad(row.userId)),
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(totpCredential.id, row.id),
-              eq(totpCredential.secret, row.secret),
-            ),
-          )
-          .returning({ id: totpCredential.id });
-        if (done !== undefined) sealed += 1;
-      }
-      if (sealed > 0) {
-        await recordAuthAudit(inner, {
-          category: AUTH_AUDIT.totpSecretsEncrypted,
-          action: 'encrypt',
-          actor: { type: 'system', id: null },
-          targetType: null,
-          targetId: null,
-          details: { count: sealed },
-          occurredAt: now,
-        });
-      }
-      return sealed;
     }),
   );
 }

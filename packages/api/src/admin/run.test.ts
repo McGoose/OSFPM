@@ -9,9 +9,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_COMMANDS } from '@osfpm/core/src/auth/admin-report.js';
-import { bindServerKeys } from '@osfpm/core/src/auth/server-key-binding.js';
 import {
   markSetupComplete,
   seedInstallation,
@@ -25,7 +24,10 @@ import {
   inUseHolders,
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
-import { createTestKeyDirectory } from '@osfpm/core/src/keys/test-support.js';
+import {
+  TEST_DATA_KEYS,
+  TEST_SECRET_KEY_BASE64,
+} from '@osfpm/core/src/keys/test-support.js';
 import type { Config } from '../config.js';
 import { startServer } from '../server.js';
 import type { StartupSteps } from '../startup.js';
@@ -40,9 +42,6 @@ import type { DoctorReport } from './doctor.js';
  * commands that only read run beside servers. The commands' own answers are in
  * their own test files.
  */
-const keyDirectory = createTestKeyDirectory();
-afterAll(() => keyDirectory.remove());
-
 const PUBLIC_URL = 'http://localhost:3000';
 const quiet = { stderr: { write: () => true } };
 const NO_WORK: StartupSteps = {
@@ -53,7 +52,7 @@ const NO_WORK: StartupSteps = {
 function serverConfig(database: Config['database']): Config {
   return {
     database,
-    keysDir: keyDirectory.dir,
+    dataKeys: TEST_DATA_KEYS,
     host: '127.0.0.1',
     port: 0,
     logLevel: 'silent',
@@ -67,7 +66,7 @@ describe('the in-use role of each command', () => {
   // A list that pins every command: a new command is listed here, with the role its
   // author chose, in the same commit. The role says what the command does to a
   // running server, not only whether it writes (decisions D-64 and D-81).
-  it('is offline for the commands that change what a server keeps in memory, online for the ones that only write rows a server writes too, and read-only for the ones that only read', () => {
+  it('is online for the commands that only write rows a server writes too, and read-only for the ones that only read, and no command is offline', () => {
     const roles = Object.fromEntries(
       ADMIN_COMMANDS.map((command) => [command, roleOf(command)]),
     );
@@ -75,9 +74,6 @@ describe('the in-use role of each command', () => {
     expect(roles).toEqual({
       info: 'read-only-command',
       doctor: 'read-only-command',
-      'rotate-data-key': 'offline-command',
-      'accept-data-key-loss': 'offline-command',
-      'new-identity': 'offline-command',
       'emergency-access': 'online-command',
       'revoke-sessions': 'online-command',
       'run-cleanups': 'online-command',
@@ -124,7 +120,7 @@ describe('the admin command line on a PGlite data directory', () => {
 
   const environment = () => ({
     OSFPM_DATA_DIR: dataDir,
-    OSFPM_KEYS_DIR: keyDirectory.dir,
+    OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
     OSFPM_PUBLIC_URL: PUBLIC_URL,
   });
   const lockFile = () => join(dataDir, PGLITE_LOCK_FILE);
@@ -157,7 +153,7 @@ describe('the admin command line on a PGlite data directory', () => {
 
   it('is refused by a running server, read-only commands too, and works once the server has stopped', async () => {
     const config = serverConfig({ driver: 'pglite', dataDir });
-    // The real start-up: it migrates, and makes the installation and the keys.
+    // The real start-up: it migrates, and makes the installation.
     const server = await startServer(config, {
       signals: new EventEmitter(),
       ...quiet,
@@ -183,22 +179,6 @@ describe('the admin command line on a PGlite data directory', () => {
       expect(
         report.checks.find((check) => check.id === 'migrations')?.status,
       ).toBe('skipped');
-      // The commands that change keys are refused the same way, and change nothing.
-      const keyFilesBefore = readdirSync(
-        join(keyDirectory.dir, 'data-keys'),
-      ).sort();
-      for (const command of [
-        ['rotate-data-key'],
-        ['accept-data-key-loss'],
-        ['new-identity', '--confirm-new-identity'],
-      ]) {
-        const refused = await runCommand(command, { env: environment() });
-        expect(refused.code, command[0]).toBe(1);
-        expect(refused.stderr, command[0]).toContain(`process ${process.pid}`);
-      }
-      expect(readdirSync(join(keyDirectory.dir, 'data-keys')).sort()).toEqual(
-        keyFilesBefore,
-      );
       // The refusals left the server's lock where it was.
       expect(existsSync(lockFile())).toBe(true);
     } finally {
@@ -300,10 +280,6 @@ describe.skipIf(postgres === undefined)(
       cleanup = created.cleanup;
       holders = () => inUseHolders(created.database.db);
       await seedInstallation(created.database);
-      await bindServerKeys(created.database.db, {
-        keysDir: keyDirectory.dir,
-        now: new Date(),
-      });
       await markSetupComplete(created.database);
     });
     afterEach(async () => {
@@ -312,7 +288,7 @@ describe.skipIf(postgres === undefined)(
 
     const environment = () => ({
       DATABASE_URL: url,
-      OSFPM_KEYS_DIR: keyDirectory.dir,
+      OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
       OSFPM_PUBLIC_URL: PUBLIC_URL,
     });
 

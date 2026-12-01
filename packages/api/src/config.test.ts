@@ -1,5 +1,6 @@
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DataKeyRing } from '@osfpm/core/src/keys/data-keys.js';
+import { TEST_SECRET_KEY_BASE64 } from '@osfpm/core/src/keys/test-support.js';
 import { ConfigError, loadConfig } from './config.js';
 
 const POSTGRES =
@@ -7,13 +8,10 @@ const POSTGRES =
 
 const PUBLIC_URL = 'https://osfpm.example.test';
 
-/** Where a PostgreSQL install keeps its server keys, which it must say. */
-const KEYS_DIR = './server-keys';
-
 /** A valid environment for a PostgreSQL install, which a test then changes. */
 const BASE = {
   DATABASE_URL: POSTGRES,
-  OSFPM_KEYS_DIR: KEYS_DIR,
+  OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
   OSFPM_PUBLIC_URL: PUBLIC_URL,
 };
 
@@ -30,9 +28,9 @@ function refusal(env: Record<string, string | undefined>): string {
 
 describe('loadConfig', () => {
   it('reads a PostgreSQL install, with the defaults for the rest', () => {
-    expect(loadConfig(BASE)).toEqual({
+    expect(loadConfig({ ...BASE })).toEqual({
       database: { driver: 'postgres', url: POSTGRES },
-      keysDir: resolve(KEYS_DIR),
+      dataKeys: expect.any(DataKeyRing) as DataKeyRing,
       host: '127.0.0.1',
       port: 3000,
       logLevel: 'info',
@@ -46,6 +44,7 @@ describe('loadConfig', () => {
     expect(
       loadConfig({
         OSFPM_DATA_DIR: './data',
+        OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
         OSFPM_PUBLIC_URL: 'https://films.example.test',
         OSFPM_AUTO_MIGRATE: 'false',
         HOST: '0.0.0.0',
@@ -54,7 +53,7 @@ describe('loadConfig', () => {
       }),
     ).toEqual({
       database: { driver: 'pglite', dataDir: './data' },
-      keysDir: resolve('./data', 'keys'),
+      dataKeys: expect.any(DataKeyRing) as DataKeyRing,
       host: '0.0.0.0',
       port: 8080,
       logLevel: 'debug',
@@ -141,6 +140,7 @@ describe('loadConfig', () => {
     expect(message).toContain('PORT');
     expect(message).toContain('LOG_LEVEL');
     expect(message).toContain('OSFPM_DATA_DIR');
+    expect(message).toContain('OSFPM_SECRET_KEY');
     expect(message).toContain('OSFPM_PUBLIC_URL');
   });
 });
@@ -273,7 +273,7 @@ describe('loadConfig: OSFPM_PUBLIC_URL', () => {
 
 describe('loadConfig: OSFPM_AUTO_MIGRATE', () => {
   it('is on by default, and an empty value counts as not set', () => {
-    expect(loadConfig(BASE).autoMigrate).toBe(true);
+    expect(loadConfig({ ...BASE }).autoMigrate).toBe(true);
     expect(loadConfig({ ...BASE, OSFPM_AUTO_MIGRATE: '' }).autoMigrate).toBe(
       true,
     );

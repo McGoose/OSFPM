@@ -1,32 +1,19 @@
-import { randomBytes } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../db/client.js';
-import { newId } from '../db/ids.js';
 import { auditEvent, totpCredential } from '../db/schema/index.js';
 import { createMigratedDatabase, testTargets } from '../db/test-support.js';
-import { DataKeyRing } from '../keys/data-keys.js';
-import { ServerKeysError } from '../keys/errors.js';
-import { loadServerKeys, SERVER_KEY_FILES } from '../keys/server-keys.js';
+import type { DataKeyRing } from '../keys/data-keys.js';
 import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
+  TEST_DATA_KEYS,
+  TEST_SECRET_KEY,
+  testDataKeys,
+  testSecretKey,
 } from '../keys/test-support.js';
 import {
   consumeLoginChallenge,
   createLoginChallenge,
 } from './login-challenge.js';
-import { bindServerKeys } from './server-key-binding.js';
 import { AUTH_AUDIT } from './shared.js';
 import {
   everyRowAsText,
@@ -42,30 +29,17 @@ const SECOND = 1000;
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const SECRET_SHAPE = /^[A-Z2-7]{32}$/;
 
-/** A key directory that lives until the end of the file, for a ring nobody else holds. */
-const stray: TestKeyDirectory[] = [];
-afterAll(() => stray.forEach((directory) => directory.remove()));
-function createTestKeyDirectoryOnce(): string {
-  const directory = createTestKeyDirectory();
-  stray.push(directory);
-  return directory.dir;
-}
-
 describe.each(testTargets)('TOTP secrets at rest on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let scratch: TestKeyDirectory;
-  let dataKeys: DataKeyRing;
+  const dataKeys: DataKeyRing = TEST_DATA_KEYS;
 
   beforeAll(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
     await seedInstallation(database);
-    scratch = createTestKeyDirectory();
-    dataKeys = loadServerKeys(scratch.dir).dataKeys;
   });
   afterAll(async () => {
     await cleanup();
-    scratch.remove();
   });
 
   const db = () => database.db;
@@ -190,9 +164,9 @@ describe.each(testTargets)('TOTP secrets at rest on $name', (target) => {
       ).toBe(true);
     });
 
-    it('gives the uniform sign-in failure with the reason totp-undecryptable for a key id the ring does not hold', async () => {
+    it('gives the uniform sign-in failure with the reason totp-undecryptable for a secret sealed with another secret key', async () => {
       const { userId, secret } = await enrolledUser();
-      const elsewhere = loadServerKeys(createTestKeyDirectoryOnce()).dataKeys;
+      const elsewhere = testDataKeys({ current: testSecretKey('elsewhere') });
       await setSecret(
         userId,
         elsewhere.encrypt(secret, `totp_credential:${userId}`),
@@ -348,43 +322,39 @@ describe.each(testTargets)('TOTP secrets at rest on $name', (target) => {
     });
   });
 
-  it('opens what an older key sealed after a new current key is added, and seals new secrets with the new key', async () => {
-    const oldRing = dataKeys;
+  it('opens what the previous key sealed, and seals new secrets with the current key', async () => {
     const { userId, secret } = await enrolledUser();
-
-    // What a later rotation tool will do: a new key file, then `current`.
-    const newKeyId = newId();
-    const folder = join(scratch.dir, SERVER_KEY_FILES.dataKeysDirectory);
-    writeFileSync(
-      join(folder, `${newKeyId}.key`),
-      `${randomBytes(32).toString('base64')}\n`,
-      { mode: 0o600 },
-    );
-    writeFileSync(join(folder, SERVER_KEY_FILES.current), `${newKeyId}\n`, {
-      mode: 0o600,
+    // After a rotation the key that sealed the row is the previous key.
+    const rotated = testDataKeys({
+      current: testSecretKey('after the rotation'),
+      previous: TEST_SECRET_KEY,
     });
-    const ring = loadServerKeys(scratch.dir).dataKeys;
-    expect(ring.currentKeyId).toBe(newKeyId);
+    expect(rotated.currentKeyId).not.toBe(dataKeys.currentKeyId);
 
     // The old row still signs in, with the ring that holds both keys.
     expect(
       (
         await verifyTotp(db(), userId, totpCodeAt(secret, T0), {
           now: T0,
-          dataKeys: ring,
+          dataKeys: rotated,
         })
       ).ok,
     ).toBe(true);
-    // A new secret is sealed with the new key.
+    // A new secret is sealed with the current key.
     const fresh = await seedActiveUser(database);
-    const enrolled = await enrolTotp(db(), fresh, { now: T0, dataKeys: ring });
+    const enrolled = await enrolTotp(db(), fresh, {
+      now: T0,
+      dataKeys: rotated,
+    });
     if (!enrolled.ok) throw new Error('not enrolled');
-    expect((await credentialOf(fresh)).secret.split('.')[1]).toBe(newKeyId);
+    expect((await credentialOf(fresh)).secret.split('.')[1]).toBe(
+      rotated.currentKeyId,
+    );
     await confirmTotp(db(), {
       userId: fresh,
       code: totpCodeAt(enrolled.secret, T0),
       now: T0,
-      dataKeys: ring,
+      dataKeys: rotated,
     });
     // A ring that only has the old key cannot open it.
     expect(
@@ -394,224 +364,9 @@ describe.each(testTargets)('TOTP secrets at rest on $name', (target) => {
         totpCodeAt(enrolled.secret, at(30 * SECOND)),
         {
           now: at(30 * SECOND),
-          dataKeys: oldRing,
+          dataKeys,
         },
       ),
     ).toEqual({ ok: false, reason: 'secret-undecryptable' });
   });
 });
-
-describe.each(testTargets)(
-  'sealing the plain secrets at start-up on $name',
-  (target) => {
-    let database: Database;
-    let cleanup: () => Promise<void>;
-    let scratch: TestKeyDirectory;
-
-    beforeEach(async () => {
-      ({ database, cleanup } = await createMigratedDatabase(target));
-      await seedInstallation(database);
-      scratch = createTestKeyDirectory();
-    });
-    afterEach(async () => {
-      await cleanup();
-      scratch.remove();
-    });
-
-    const db = () => database.db;
-    const sealedEvents = async () =>
-      (await db().select().from(auditEvent)).filter(
-        (event) => event.category === AUTH_AUDIT.totpSecretsEncrypted,
-      );
-    const secretOf = async (userId: string) =>
-      (
-        await db()
-          .select({ secret: totpCredential.secret })
-          .from(totpCredential)
-          .where(eq(totpCredential.userId, userId))
-      )[0]!.secret;
-
-    it('seals every plain secret with the current key, keeps it working, and writes one event with the count and no id', async () => {
-      // The shape of an install made before the secrets were sealed, plus one that is sealed.
-      const first = await seedActiveUser(database);
-      const second = await seedActiveUser(database);
-      const third = await seedActiveUser(database);
-      const keys = loadServerKeys(scratch.dir);
-      const secrets = new Map([
-        [
-          first,
-          await seedTotp(database, first, {
-            dataKeys: keys.dataKeys,
-            now: T0,
-            plain: true,
-          }),
-        ],
-        [
-          second,
-          await seedTotp(database, second, {
-            dataKeys: keys.dataKeys,
-            now: T0,
-            plain: true,
-            confirmed: false,
-          }),
-        ],
-      ]);
-      await seedTotp(database, third, { dataKeys: keys.dataKeys, now: T0 });
-      const sealedBefore = await secretOf(third);
-
-      const bound = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: T0,
-      });
-
-      expect(bound.secretsSealed).toBe(2);
-      for (const [userId, secret] of secrets) {
-        const stored = await secretOf(userId);
-        expect(
-          stored.startsWith(`v1.${bound.keys.dataKeys.currentKeyId}.`),
-        ).toBe(true);
-        expect(stored).not.toContain(secret);
-      }
-      // One that was sealed is not touched.
-      expect(await secretOf(third)).toBe(sealedBefore);
-      // The sealed secret is the same secret: its code still works.
-      const firstSecret = secrets.get(first)!;
-      expect(
-        (
-          await verifyTotp(db(), first, totpCodeAt(firstSecret, T0), {
-            now: T0,
-            dataKeys: bound.keys.dataKeys,
-          })
-        ).ok,
-      ).toBe(true);
-      const events = await sealedEvents();
-      expect(events).toHaveLength(1);
-      expect(events[0]).toMatchObject({
-        actorType: 'system',
-        actorId: null,
-        targetType: null,
-        targetId: null,
-        details: { count: 2 },
-      });
-      const text = JSON.stringify(events);
-      for (const id of [first, second, third]) expect(text).not.toContain(id);
-      for (const secret of secrets.values()) expect(text).not.toContain(secret);
-    });
-
-    it('does nothing at the next start: no further rewrite, no further event', async () => {
-      const userId = await seedActiveUser(database);
-      const keys = loadServerKeys(scratch.dir);
-      await seedTotp(database, userId, {
-        dataKeys: keys.dataKeys,
-        now: T0,
-        plain: true,
-      });
-      await bindServerKeys(db(), { keysDir: scratch.dir, now: T0 });
-      const stored = await secretOf(userId);
-
-      const again = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: at(SECOND),
-      });
-
-      expect(again.secretsSealed).toBe(0);
-      expect(await secretOf(userId)).toBe(stored);
-      expect(await sealedEvents()).toHaveLength(1);
-    });
-
-    it('refuses to start when sealed secrets exist and the data keys are gone, and makes no new keys', async () => {
-      const userId = await seedActiveUser(database);
-      const first = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: T0,
-      });
-      await seedTotp(database, userId, {
-        dataKeys: first.keys.dataKeys,
-        now: T0,
-      });
-      rmSync(join(scratch.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-        recursive: true,
-      });
-
-      const error = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: at(SECOND),
-      }).catch((caught: unknown) => caught);
-
-      expect(error).toBeInstanceOf(ServerKeysError);
-      expect((error as ServerKeysError).reason).toBe('data-keys-missing');
-      expect((error as ServerKeysError).message).toContain('OSFPM_KEYS_DIR');
-      expect((error as ServerKeysError).message).toContain('backup');
-      expect(await credentialRowCount(), 'the row is kept as it was').toBe(1);
-      // Nothing was made in the key directory.
-      expect(() =>
-        loadServerKeys(scratch.dir, { identity: true, dataKeys: false }),
-      ).toThrow(ServerKeysError);
-    });
-
-    it('makes fresh data keys, and seals the plain secrets with them, when no secret is sealed yet', async () => {
-      const userId = await seedActiveUser(database);
-      const earlier = loadServerKeys(scratch.dir);
-      const secret = await seedTotp(database, userId, {
-        dataKeys: earlier.dataKeys,
-        now: T0,
-        plain: true,
-      });
-      rmSync(join(scratch.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-        recursive: true,
-      });
-
-      const bound = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: T0,
-      });
-
-      expect(bound.keys.dataKeys.currentKeyId).not.toBe(
-        earlier.dataKeys.currentKeyId,
-      );
-      expect(bound.secretsSealed).toBe(1);
-      expect(
-        (
-          await verifyTotp(db(), userId, totpCodeAt(secret, T0), {
-            now: T0,
-            dataKeys: bound.keys.dataKeys,
-          })
-        ).ok,
-      ).toBe(true);
-    });
-
-    it('keeps every key, secret and base32 out of the audit trail and out of the error a refusal throws', async () => {
-      const userId = await seedActiveUser(database);
-      const first = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: T0,
-      });
-      const secret = await seedTotp(database, userId, {
-        dataKeys: first.keys.dataKeys,
-        now: T0,
-      });
-      rmSync(join(scratch.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-        recursive: true,
-      });
-      const error = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: at(SECOND),
-      }).catch((caught: unknown) => caught as Error);
-
-      const written = [
-        JSON.stringify(await db().select().from(auditEvent)),
-        (error as Error).message,
-        String((error as Error).stack),
-      ].join('\n');
-      expect(written).not.toContain(secret);
-      expect(written).not.toContain(await secretOf(userId));
-      expect(written).not.toContain(first.keys.dataKeys.currentKeyId);
-      expect(written).not.toContain('PRIVATE KEY');
-    });
-
-    /** How many rows `totp_credential` holds. */
-    async function credentialRowCount() {
-      return (await db().select().from(totpCredential)).length;
-    }
-  },
-);

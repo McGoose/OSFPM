@@ -36,7 +36,7 @@ import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { AUTH_RATE_LIMIT } from './rate-limit.js';
 import { SESSION_COOKIE } from './cookie.js';
@@ -233,7 +233,7 @@ describe.each(testTargets)(
       it('with a confirmed authenticator, makes no session and returns a challenge to finish with', async () => {
         const { userId, email } = await userWithPassword();
         const secret = await seedTotp(ctx.database, userId, {
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const response = await post('password', { email, password: PASSWORD });
         expect(response.statusCode).toBe(200);
@@ -384,7 +384,7 @@ describe.each(testTargets)(
       async function waiting() {
         const { userId, email } = await userWithPassword();
         const secret = await seedTotp(ctx.database, userId, {
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const { challenge } = await createLoginChallenge(db(), userId, {
           kind: 'totp',
@@ -418,13 +418,13 @@ describe.each(testTargets)(
           challenge: reused.challenge,
           code: totpCodeAt(reused.secret, new Date()),
           now: new Date(),
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const disabled = await waiting();
         await setUserStatus(ctx.database, disabled.userId, 'disabled');
         const expired = await userWithPassword();
         const expiredSecret = await seedTotp(ctx.database, expired.userId, {
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const old = await createLoginChallenge(db(), expired.userId, {
           kind: 'totp',
@@ -740,7 +740,7 @@ describe.each(testTargets)(
       it('leaves an authenticator challenge and its code unspent when it refuses the Origin', async () => {
         const { userId } = await userWithPassword();
         const secret = await seedTotp(ctx.database, userId, {
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const { challenge } = await createLoginChallenge(db(), userId, {
           kind: 'totp',

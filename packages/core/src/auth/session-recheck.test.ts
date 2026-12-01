@@ -15,7 +15,7 @@ import {
   testTargets,
 } from '../db/test-support.js';
 import type { Tx } from '../db/write.js';
-import { useTestServerKeys } from '../keys/test-support.js';
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 import { AuthStateError } from './errors.js';
 import {
   finishPasskeyRegistration,
@@ -52,8 +52,6 @@ import { confirmTotp, enrolTotp, removeTotp } from './totp.js';
  * user row, so a request that was let in before the session ended changes nothing
  * (SEC-01a, SIGNIN-1). One case for each service that changes how a person signs in.
  */
-
-const serverKeys = useTestServerKeys();
 
 const T0 = new Date('2026-03-02T09:00:00.000Z');
 const NOW = new Date('2026-03-02T10:00:00.000Z');
@@ -134,7 +132,7 @@ const cases: readonly Case[] = [
           enrolTotp(tx, userId, {
             session: { id },
             now: NOW,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           }),
         done: ok,
       };
@@ -146,7 +144,7 @@ const cases: readonly Case[] = [
       const userId = await seedActiveUser(database);
       const secret = await seedTotp(database, userId, {
         confirmed: false,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       return {
         userId,
@@ -156,7 +154,7 @@ const cases: readonly Case[] = [
             code: totpCodeAt(secret, NOW),
             session: { id },
             now: NOW,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           }),
         done: ok,
       };
@@ -169,7 +167,7 @@ const cases: readonly Case[] = [
       await seedPassword(database, userId, PASSWORD, { now: T0 });
       await seedTotp(database, userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       return {
         userId,
@@ -384,14 +382,14 @@ describe.each(testTargets)(
         const { userId, id } = await person('recovery');
         const secret = await seedTotp(database, userId, {
           confirmed: false,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         const result = await confirmTotp(db(), {
           userId,
           code: totpCodeAt(secret, NOW),
           session: { id },
           now: NOW,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         expect(result).toEqual({ ok: true });
         expect((await sessionRow(id)).scope).toBe('full');

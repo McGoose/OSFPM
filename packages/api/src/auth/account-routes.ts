@@ -147,7 +147,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       const result = await enrolTotp(app.db.db, user.id, {
         session: { id: session.id },
         now: context.clock(),
-        dataKeys: app.serverKeys.get().dataKeys,
+        dataKeys: app.dataKeys,
       });
       if (!result.ok) throw new TotpAlreadyEnrolledError();
       reply.header('cache-control', 'no-store');
@@ -190,7 +190,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
         code: request.body.code,
         session: { id: session.id },
         now: context.clock(),
-        dataKeys: app.serverKeys.get().dataKeys,
+        dataKeys: app.dataKeys,
       });
       if (!result.ok) {
         if (result.reason === 'already-enrolled') {

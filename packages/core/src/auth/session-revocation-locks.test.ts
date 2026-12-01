@@ -28,10 +28,9 @@ import {
   type TokenScene,
 } from './test-support.js';
 import { removeTotp } from './totp.js';
-import { useTestServerKeys } from '../keys/test-support.js';
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 /** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
 
 const T0 = new Date('2026-03-02T09:00:00.000Z');
 const MINUTE = 60 * 1000;
@@ -188,7 +187,7 @@ describe.skipIf(postgres === undefined)(
           const userId = await newMember();
           await seedTotp(database, userId, {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           });
           const keeps = await seedSession(database, userId);
           return {

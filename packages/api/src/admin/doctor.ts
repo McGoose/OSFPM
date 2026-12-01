@@ -3,7 +3,6 @@ import { dirname } from 'node:path';
 import {
   readInstallationFacts,
   recordAdminCommandRun,
-  type InstallationFacts,
 } from '@osfpm/core/src/auth/admin-report.js';
 import {
   countTotpSecrets,
@@ -11,17 +10,7 @@ import {
   type TotpSecretCounts,
 } from '@osfpm/core/src/auth/totp.js';
 import { databaseTime, migrationStatus } from '@osfpm/core/src/db/status.js';
-import {
-  inspectKeyDirectory,
-  type KeyDirectoryReport,
-} from '@osfpm/core/src/keys/server-keys.js';
 import { ConfigError, loadConfig, type Config } from '../config.js';
-import {
-  checkIdentityFile,
-  readDataKeyState,
-  type DataKeyState,
-  type IdentityFileReport,
-} from './key-state.js';
 import {
   describeFailure,
   openAdminSession,
@@ -50,12 +39,9 @@ export const DOCTOR_CHECKS = [
   { id: 'migrations', title: 'migrations up to date' },
   { id: 'setup', title: 'setup complete' },
   {
-    id: 'key-directory',
-    title: 'key directory exists and its key files are private',
+    id: 'secrets',
+    title: 'the secret key opens every stored authenticator secret',
   },
-  { id: 'identity', title: 'identity file matches the stored key' },
-  { id: 'data-keys', title: 'data keys present when secrets are sealed' },
-  { id: 'secrets', title: 'every sealed secret can be opened' },
   { id: 'public-url', title: 'public URL uses HTTPS' },
   { id: 'clock', title: 'clock agrees with the database' },
   { id: 'disk', title: 'free disk space' },
@@ -73,7 +59,7 @@ export type CheckResult = Finding & {
   readonly title: string;
 };
 
-/** Below this share of free space, in percent, the disk of a data or key directory is a warning. */
+/** Below this share of free space, in percent, the disk of the data directory is a warning. */
 export const MIN_FREE_DISK_PERCENT = 10;
 
 /**
@@ -155,6 +141,13 @@ export function diskCheck(
   folders: readonly { name: string; path: string }[],
   freeSpace: (path: string) => number | null = freePercent,
 ): Finding {
+  // With PostgreSQL the server writes no folder of its own: nothing to look at.
+  if (folders.length === 0) {
+    return {
+      status: 'ok',
+      reason: 'there is no local folder to check',
+    };
+  }
   const lines: string[] = [];
   let status: CheckStatus = 'ok';
   for (const folder of folders) {
@@ -181,115 +174,26 @@ export function diskCheck(
   };
 }
 
-/** What the database says that the key directory check needs. */
-type KeyFacts = {
-  readonly facts: InstallationFacts;
-  readonly secrets: TotpSecretCounts;
-};
-
-/** The check on the key directory itself, with what the database says about whether it is needed. */
-function keyDirectoryCheck(
-  report: KeyDirectoryReport,
-  database: KeyFacts | null,
-): Finding {
-  const needed =
-    database === null
-      ? null
-      : database.facts.storedPublicKey !== null || database.secrets.sealed > 0;
-  if (!report.exists) {
-    if (needed === false) {
-      return {
-        status: 'warn',
-        reason: 'it does not exist yet; the server makes it at its first start',
-      };
-    }
-    return needed === true
-      ? {
-          status: 'fail',
-          reason:
-            'it does not exist, but this installation needs its keys: restore the key directory from your backup',
-        }
-      : { status: 'warn', reason: 'it does not exist' };
-  }
-  if (report.openFiles !== null && report.openFiles > 0) {
-    const many = report.openFiles !== 1;
-    return {
-      status: 'fail',
-      reason: `${report.openFiles} key file${many ? 's are' : ' is'} readable by other users: restrict ${many ? 'them' : 'it'} to the owner (mode 600) or the server refuses to start`,
-    };
-  }
-  return report.openFiles === null
-    ? {
-        status: 'ok',
-        reason:
-          'it exists (file modes cannot be checked on Windows: protect the folder with its access rules)',
-      }
-    : { status: 'ok', reason: 'it exists and its key files are private' };
-}
-
-/** The check that the identity file is the one the installation stored. */
-function identityCheck(file: IdentityFileReport): Finding {
-  switch (file.state) {
-    case 'matches':
-      return { status: 'ok', reason: 'it is the stored key' };
-    case 'not-stored':
-      return {
-        status: 'warn',
-        reason:
-          'no identity key is stored yet; the server binds one at its next start',
-      };
-    case 'does-not-match':
-      return {
-        status: 'fail',
-        reason:
-          'the file holds another key than the one this installation stored, so it is the wrong key directory: the server refuses to start',
-      };
-    case 'missing':
-      return {
-        status: 'fail',
-        reason:
-          'the file is missing but this installation stored a key: restore it from your backup, or, with no backup, replace the identity (new-identity)',
-      };
-    case 'unusable':
-      return {
-        status: 'fail',
-        reason: `the file cannot be used (${file.problem ?? 'unreadable'}): the server refuses to start`,
-      };
-  }
-}
-
-/** The check that the data keys are there when a secret needs them. */
-function dataKeysCheck(keys: DataKeyState, secrets: TotpSecretCounts): Finding {
-  if (keys.problem !== null) {
-    return {
-      status: 'fail',
-      reason: `a data key file cannot be used (${keys.problem}): the server refuses to start`,
-    };
-  }
-  if (keys.ring !== null) return { status: 'ok', reason: 'they are there' };
-  return secrets.sealed > 0
-    ? {
-        status: 'fail',
-        reason: `the data keys are gone, but ${secrets.sealed} authenticator secret${secrets.sealed === 1 ? ' is' : 's are'} sealed with them: restore the key directory from your backup, or, with no backup, accept the loss (accept-data-key-loss)`,
-      }
-    : {
-        status: 'ok',
-        reason:
-          'none are there, and none are needed: the server makes them at its next start',
-      };
-}
-
-/** The check that every sealed secret can be opened. */
-function secretsCheck(secrets: TotpSecretCounts): Finding {
-  if (secrets.unopenable === 0) {
+/**
+ * The check that the secret key opens every stored authenticator secret. A `warn`,
+ * never a `fail`, when some do not: the server still starts, and the people whose
+ * secrets do not open sign in with a passkey or a recovery code and set their app up
+ * again. The count includes a value that is not in the sealed form, which the server
+ * cannot open either. The usual cause of a count that is not 0 is a wrong
+ * `OSFPM_SECRET_KEY`; the reason never holds a key or a key id.
+ */
+export function secretsCheck(secrets: TotpSecretCounts): Finding {
+  const total = secrets.sealed + secrets.plain;
+  const closed = secrets.unopenable + secrets.plain;
+  if (closed === 0) {
     return {
       status: 'ok',
-      reason: `${secrets.sealed} sealed, all can be opened`,
+      reason: `${total} stored, all open with the secret key`,
     };
   }
   return {
     status: 'warn',
-    reason: `${secrets.unopenable} of ${secrets.sealed} sealed secret${secrets.sealed === 1 ? '' : 's'} cannot be opened: the people who set them up sign in another way and set up their authenticator app again`,
+    reason: `${closed} of ${total} stored authenticator secret${total === 1 ? '' : 's'} cannot be opened with the secret key: the people who set ${closed === 1 ? 'it' : 'them'} up sign in with a passkey or a recovery code and set their authenticator app up again. The usual cause is a wrong OSFPM_SECRET_KEY (or a rotation without OSFPM_SECRET_KEY_PREVIOUS)`,
   };
 }
 
@@ -370,10 +274,6 @@ export async function runDoctor(
   let session: AdminSession | undefined;
   try {
     if (config !== undefined) {
-      const { keysDir } = config;
-      const keyDirectory = inspectKeyDirectory(keysDir);
-      const dataKeys = readDataKeyState(keysDir);
-
       // 2. The database, marked as in use for a read.
       try {
         session = await openAdminSession(config, context, 'doctor');
@@ -385,7 +285,6 @@ export async function runDoctor(
         record('database', { status: 'fail', reason: describeFailure(error) });
       }
 
-      let keyFacts: KeyFacts | null = null;
       if (session !== undefined) {
         const open = session.database;
         try {
@@ -401,13 +300,13 @@ export async function runDoctor(
               status: 'ok',
               reason: `${migrations.applied} applied, none pending`,
             });
-            // 4, 6, 7 and 8: what the database says.
-            const read = await open.db.transaction(async (tx) => ({
-              facts: await readInstallationFacts(tx),
-              secrets: await countTotpSecrets(tx, dataKeys.ring),
-            }));
-            keyFacts = read;
-            const { facts, secrets } = read;
+            // 4 and 5: what the database says.
+            const { facts, secrets } = await open.db.transaction(
+              async (tx) => ({
+                facts: await readInstallationFacts(tx),
+                secrets: await countTotpSecrets(tx, config.dataKeys),
+              }),
+            );
             if (facts.installationId === null) {
               record('setup', {
                 status: 'warn',
@@ -425,14 +324,9 @@ export async function runDoctor(
                 reason: `complete since ${facts.setupCompletedAt.toISOString()}`,
               });
             }
-            record(
-              'identity',
-              identityCheck(checkIdentityFile(keysDir, facts.storedPublicKey)),
-            );
-            record('data-keys', dataKeysCheck(dataKeys, secrets));
             record('secrets', secretsCheck(secrets));
           }
-          // 10. The clock: the database's answer between two readings of the local one.
+          // 7. The clock: the database's answer between two readings of the local one.
           const before = now().getTime();
           const databaseMs = (await databaseTime(open.db)).getTime();
           const after = now().getTime();
@@ -446,9 +340,7 @@ export async function runDoctor(
         }
       }
 
-      // 5. The key directory, with the database's word on whether it is needed if it gave one.
-      record('key-directory', keyDirectoryCheck(keyDirectory, keyFacts));
-      // 9 and 11 need the settings only.
+      // 6 and 8 need the settings only.
       record('public-url', publicUrlCheck(config.publicOrigin));
       const target = config.database;
       record(
@@ -458,7 +350,6 @@ export async function runDoctor(
             ...(target.driver === 'pglite' && !target.dataDir.includes('://')
               ? [{ name: 'data directory', path: target.dataDir }]
               : []),
-            { name: 'key directory', path: keysDir },
           ],
           context.freeSpace,
         ),

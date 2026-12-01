@@ -13,18 +13,11 @@ import type {
  * been pasted by mistake, and a terminal keeps what it prints.
  */
 
-/** The commands that report on the installation or change the server's keys. */
-export type ReportOrKeyRequest = {
-  readonly command:
-    | 'info'
-    | 'doctor'
-    | 'rotate-data-key'
-    | 'accept-data-key-loss'
-    | 'new-identity';
-  /** `--json`: print the report as JSON (`info` and `doctor`). */
+/** The commands that report on the installation. */
+export type ReportRequest = {
+  readonly command: 'info' | 'doctor';
+  /** `--json`: print the report as JSON. */
   readonly json: boolean;
-  /** `--confirm-new-identity`: the operator knows the server's published identity changes (`new-identity`). */
-  readonly confirmNewIdentity: boolean;
 };
 
 /** What `emergency-access` was asked for (P-09a2, decision D-81). */
@@ -54,7 +47,7 @@ export type RunCleanupsRequest = { readonly command: 'run-cleanups' };
 
 /** What the arguments asked for, once they are valid. */
 export type AdminRequest =
-  | ReportOrKeyRequest
+  | ReportRequest
   | EmergencyAccessRequest
   | RevokeSessionsRequest
   | RunCleanupsRequest;
@@ -78,12 +71,6 @@ const COMMAND_OPTIONS = new Map<
 >([
   ['info', { command: 'info', options: ['json'] }],
   ['doctor', { command: 'doctor', options: ['json'] }],
-  ['rotate-data-key', { command: 'rotate-data-key', options: [] }],
-  ['accept-data-key-loss', { command: 'accept-data-key-loss', options: [] }],
-  [
-    'new-identity',
-    { command: 'new-identity', options: ['confirm-new-identity'] },
-  ],
   [
     'emergency-access',
     {
@@ -106,11 +93,12 @@ export const USAGE = `Usage: pnpm --filter @osfpm/api admin <command> [options]
 
 Commands that only read (with PostgreSQL a server may be running):
   info      Print what this installation holds: the version, the migrations,
-            the setup state, the key files and the counts of secrets, organisations
-            and users. No names and no addresses.
+            the setup state and the counts of authenticator secrets,
+            organisations and users. No names and no addresses.
               --json   Print JSON instead of text.
-  doctor    Check the installation and print ok, warn, fail or skipped for each
-            check. Exits with 1 when a check fails.
+  doctor    Check the installation (including that the secret key opens every
+            stored authenticator secret) and print ok, warn, fail or skipped for
+            each check. Exits with 1 when a check fails.
               --json   Print JSON instead of text.
 
 Commands that only write rows a server writes too (with PostgreSQL a server may be
@@ -140,34 +128,14 @@ running; with PGlite stop it, as for every command):
             tokens) and print how many were deleted from each. When one cleanup
             fails the others still run, and the command exits with 1 naming it.
 
-Commands that change the server's keys. Every server must be stopped first: with
-PostgreSQL the command refuses at once while a server is running; with PGlite the
-data directory is never opened by two processes.
-  rotate-data-key
-            Add a new data key, make it the current one, and re-seal every
-            authenticator secret that an older key sealed. Old key files are kept:
-            an older backup of the database still needs them.
-  accept-data-key-loss
-            For an install whose data keys are gone (the server refuses to start
-            with "data keys are missing"): make a fresh data key and make it the
-            current one. No row changes. The authenticator secrets that cannot be
-            opened stay as they are, and their people set up again. Changes
-            nothing when a usable current key exists.
-  new-identity --confirm-new-identity
-            For an install whose identity key file is lost and cannot be restored
-            from a backup (the server refuses to start with "identity key is
-            missing"): make a new identity key and store its public key. The
-            identity the server publishes changes, which cannot be undone, so the
-            command does nothing without --confirm-new-identity. It refuses when
-            an identity file exists, matching or not, and never deletes or
-            overwrites a key file.
-
 Options for every command:
   -h, --help  Print this text.
 
 The settings are the server's own environment variables (DATABASE_URL or
-OSFPM_DATA_DIR, OSFPM_KEYS_DIR, OSFPM_PUBLIC_URL, and the others in the
-README of packages/api). Exit codes: 0 done, 1 refused or failed, 2 usage error.
+OSFPM_DATA_DIR, OSFPM_SECRET_KEY or OSFPM_SECRET_KEY_FILE, OSFPM_PUBLIC_URL, and
+the others in the README of packages/api): the command line needs the secret key
+too, because it reads the same settings.
+Exit codes: 0 done, 1 refused or failed, 2 usage error.
 With PGlite (OSFPM_DATA_DIR) the server must be stopped for every command.
 `;
 
@@ -219,11 +187,7 @@ export function parseAdminArguments(
     case 'run-cleanups':
       return { command: 'run-cleanups' };
     default:
-      return {
-        command: known.command,
-        json: values.json === true,
-        confirmNewIdentity: values['confirm-new-identity'] === true,
-      };
+      return { command: known.command, json: values.json === true };
   }
 }
 
@@ -360,7 +324,6 @@ function parseCommandLine(argv: readonly string[]) {
     strict: true,
     options: {
       json: { type: 'boolean' },
-      'confirm-new-identity': { type: 'boolean' },
       email: { type: 'string', multiple: true },
       user: { type: 'string', multiple: true },
       organisation: { type: 'string', multiple: true },

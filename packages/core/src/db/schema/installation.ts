@@ -20,7 +20,6 @@ export const installation = pgTable(
   {
     id: uuid('id').primaryKey().$defaultFn(newId),
     baseUrl: text('base_url').notNull(),
-    serverPublicKey: text('server_public_key'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     setupCompletedAt: timestamptz('setup_completed_at'),
   },

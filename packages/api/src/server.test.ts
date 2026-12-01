@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PERMISSION_LISTS } from '@osfpm/core/src/access/permission-lists.js';
 import {
   PermissionSyncError,
@@ -14,11 +14,10 @@ import {
 import type { Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { permission } from '@osfpm/core/src/db/schema/index.js';
-import { createTestKeyDirectory } from '@osfpm/core/src/keys/test-support.js';
 import type { Config } from './config.js';
 import { SESSION_COOKIE } from './auth/cookie.js';
 import { describeStartupFailure, startServer } from './server.js';
-import { TEST_SERVER_KEYS } from './test-support.js';
+import { TEST_DATA_KEYS } from './test-support.js';
 import { StartupAbortedError, type StartupSteps } from './startup.js';
 
 const opened = vi.hoisted(() => [] as Database[]);
@@ -40,13 +39,9 @@ vi.mock('@osfpm/core/src/db/client.js', async (importOriginal) => {
   };
 });
 
-/** The key directory of the servers these tests start, deleted after the last one. */
-const keyDirectory = createTestKeyDirectory();
-afterAll(() => keyDirectory.remove());
-
 const config: Config = {
   database: { driver: 'pglite', dataDir: 'memory://' },
-  keysDir: keyDirectory.dir,
+  dataKeys: TEST_DATA_KEYS,
   host: '127.0.0.1',
   port: 0,
   logLevel: 'silent',
@@ -265,7 +260,6 @@ describe('startServer', () => {
       const release = deferred();
       const server = await startServer(config, {
         signals: new EventEmitter(),
-        serverKeys: TEST_SERVER_KEYS,
         startupSteps: {
           migrate: async (database) => {
             await release.promise;
@@ -333,7 +327,6 @@ describe('startServer', () => {
         { ...config, logLevel: 'info' },
         {
           signals: new EventEmitter(),
-          serverKeys: TEST_SERVER_KEYS,
           logStream: { write: (line) => void lines.push(line) },
           // A millisecond or two between attempts: only the order matters here.
           startupRetry: { initialMs: 1, maxMs: 2 },

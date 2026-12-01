@@ -36,10 +36,9 @@ import {
   setUserStatus,
 } from './test-support.js';
 import { LOGIN_THROTTLE, recordLoginFailure } from './throttle.js';
-import { useTestServerKeys } from '../keys/test-support.js';
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 /** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
 
 // Counts every Argon2 derivation the services make, and still does the work:
 // the test asserts what ran, not a stand-in. `hashPassword` and
@@ -131,7 +130,7 @@ describe.each(testTargets)('password services on $name', (target) => {
     it('asks for the second step when an authenticator is confirmed, and not while one is only being set up', async () => {
       const confirmed = await userWithPassword();
       await seedTotp(database, confirmed.userId, {
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         await verifyPasswordLogin(db(), {
@@ -149,7 +148,7 @@ describe.each(testTargets)('password services on $name', (target) => {
       const pending = await userWithPassword();
       await seedTotp(database, pending.userId, {
         confirmed: false,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         await verifyPasswordLogin(db(), {
@@ -553,7 +552,7 @@ describe.each(testTargets)('password services on $name', (target) => {
 
     it('does not change the sign-in: the same answer, with or without the second step', async () => {
       const { userId, email } = await withOlderHash();
-      await seedTotp(database, userId, { dataKeys: serverKeys().dataKeys });
+      await seedTotp(database, userId, { dataKeys: TEST_DATA_KEYS });
       expect(
         await verifyPasswordLogin(db(), {
           email,

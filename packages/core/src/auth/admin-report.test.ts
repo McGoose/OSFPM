@@ -1,19 +1,17 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedOrganisation } from '../access/test-fixtures.js';
 import type { Database } from '../db/client.js';
 import { auditEvent, installation, organisation } from '../db/schema/index.js';
 import { createMigratedDatabase, testTargets } from '../db/test-support.js';
-import { publicKeyFingerprint } from '../keys/identity.js';
-import { loadServerKeys } from '../keys/server-keys.js';
 import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
+  TEST_DATA_KEYS,
+  testDataKeys,
+  testSecretKey,
 } from '../keys/test-support.js';
 import {
   readInstallationFacts,
   recordAdminCommandRun,
 } from './admin-report.js';
-import { bindServerKeys } from './server-key-binding.js';
 import { AUTH_AUDIT } from './shared.js';
 import {
   markSetupComplete,
@@ -37,18 +35,13 @@ const T0 = new Date('2026-03-02T09:00:00.000Z');
 describe.each(testTargets)('the admin report on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let scratch: TestKeyDirectory;
-  const stray: TestKeyDirectory[] = [];
 
   beforeEach(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
-    scratch = createTestKeyDirectory();
   });
   afterEach(async () => {
     await cleanup();
-    scratch.remove();
   });
-  afterAll(() => stray.forEach((directory) => directory.remove()));
 
   const db = () => database.db;
   const events = async () =>
@@ -61,32 +54,24 @@ describe.each(testTargets)('the admin report on $name', (target) => {
       expect(await readInstallationFacts(db())).toEqual({
         installationId: null,
         setupCompletedAt: null,
-        storedPublicKey: null,
-        storedFingerprint: null,
         organisations: 0,
         users: { invited: 0, active: 0, disabled: 0, deleted: 0 },
       });
     });
 
-    it('answers the installation, its stored key and its fingerprint, and when setup finished', async () => {
+    it('answers the installation and when setup finished, and no key', async () => {
       const id = await seedInstallation(database);
-      const { keys } = await bindServerKeys(db(), {
-        keysDir: scratch.dir,
-        now: T0,
-      });
       await markSetupComplete(database, T0);
 
       const facts = await readInstallationFacts(db());
 
-      expect(facts).toMatchObject({
-        installationId: id,
-        setupCompletedAt: T0,
-        storedPublicKey: keys.identity.publicKey,
-        storedFingerprint: keys.identity.fingerprint,
-      });
-      expect(facts.storedFingerprint).toBe(
-        publicKeyFingerprint(facts.storedPublicKey!),
-      );
+      expect(facts).toMatchObject({ installationId: id, setupCompletedAt: T0 });
+      expect(Object.keys(facts).sort()).toEqual([
+        'installationId',
+        'organisations',
+        'setupCompletedAt',
+        'users',
+      ]);
     });
 
     it('counts the organisations and the users by status, and leaves the deleted ones out of their status', async () => {
@@ -133,7 +118,7 @@ describe.each(testTargets)('the admin report on $name', (target) => {
 
   describe('countTotpSecrets', () => {
     it('counts nothing for no secrets', async () => {
-      const { dataKeys } = loadServerKeys(scratch.dir);
+      const dataKeys = TEST_DATA_KEYS;
 
       expect(await countTotpSecrets(db(), dataKeys)).toEqual({
         sealed: 0,
@@ -143,10 +128,8 @@ describe.each(testTargets)('the admin report on $name', (target) => {
     });
 
     it('counts sealed, plain and sealed-but-unopenable secrets, confirmed or not, and nothing else', async () => {
-      const { dataKeys } = loadServerKeys(scratch.dir);
-      const other = createTestKeyDirectory();
-      stray.push(other);
-      const stranger = loadServerKeys(other.dir).dataKeys;
+      const dataKeys = TEST_DATA_KEYS;
+      const stranger = testDataKeys({ current: testSecretKey('stranger') });
       await seedTotp(database, await seedActiveUser(database), {
         dataKeys,
         now: T0,
@@ -176,27 +159,33 @@ describe.each(testTargets)('the admin report on $name', (target) => {
       ]);
     });
 
-    it('counts every sealed secret as unopenable when there is no ring', async () => {
-      const { dataKeys } = loadServerKeys(scratch.dir);
+    it('counts a secret sealed with the previous key as one that opens', async () => {
+      const before = testDataKeys({ current: testSecretKey('before') });
       await seedTotp(database, await seedActiveUser(database), {
-        dataKeys,
+        dataKeys: before,
         now: T0,
       });
-      await seedTotp(database, await seedActiveUser(database), {
-        dataKeys,
-        now: T0,
-        plain: true,
+      const rotated = testDataKeys({
+        current: testSecretKey('after'),
+        previous: testSecretKey('before'),
       });
 
-      expect(await countTotpSecrets(db(), null)).toEqual({
+      expect(await countTotpSecrets(db(), rotated)).toEqual({
         sealed: 1,
-        plain: 1,
-        unopenable: 1,
+        plain: 0,
+        unopenable: 0,
       });
+      // Without the previous key the same row cannot be opened.
+      expect(
+        await countTotpSecrets(
+          db(),
+          testDataKeys({ current: testSecretKey('after') }),
+        ),
+      ).toEqual({ sealed: 1, plain: 0, unopenable: 1 });
     });
 
     it('counts a sealed secret copied to another user’s row as one that cannot be opened', async () => {
-      const { dataKeys } = loadServerKeys(scratch.dir);
+      const dataKeys = TEST_DATA_KEYS;
       const owner = await seedActiveUser(database);
       const other = await seedActiveUser(database);
       await seedTotp(database, owner, { dataKeys, now: T0 });
@@ -216,7 +205,7 @@ describe.each(testTargets)('the admin report on $name', (target) => {
     });
 
     it('writes nothing', async () => {
-      const { dataKeys } = loadServerKeys(scratch.dir);
+      const dataKeys = TEST_DATA_KEYS;
       await seedTotp(database, await seedActiveUser(database), {
         dataKeys,
         now: T0,

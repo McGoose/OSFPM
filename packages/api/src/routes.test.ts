@@ -16,7 +16,7 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from './package-info.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
   UUID_V7,
 } from './test-support.js';
 
@@ -180,7 +180,11 @@ describe.each(testTargets)('the routes on $name', (target) => {
 
     it('does not need the database', async () => {
       const database = await closedDatabase(target);
-      const app = buildApp({ db: database, publicOrigin: TEST_PUBLIC_ORIGIN });
+      const app = buildApp({
+        db: database,
+        publicOrigin: TEST_PUBLIC_ORIGIN,
+        dataKeys: TEST_DATA_KEYS,
+      });
       try {
         const response = await app.inject({
           method: 'GET',
@@ -203,7 +207,11 @@ describe.each(testTargets)('the routes on $name', (target) => {
 
     it('is a 503 problem when the database is closed, and says nothing about why', async () => {
       const database = await closedDatabase(target);
-      const app = buildApp({ db: database, publicOrigin: TEST_PUBLIC_ORIGIN });
+      const app = buildApp({
+        db: database,
+        publicOrigin: TEST_PUBLIC_ORIGIN,
+        dataKeys: TEST_DATA_KEYS,
+      });
       // Ready, so the 503 below is the closed database and not unfinished start-up.
       app.readiness.markReady();
       try {
@@ -243,9 +251,17 @@ describe.each(testTargets)('the routes on $name', (target) => {
         version: packageJson.version,
         apiVersion: 'v1',
         database: target.name === 'pglite' ? 'pglite' : 'postgresql',
-        serverKeyFingerprint: TEST_SERVER_KEYS.identity.fingerprint,
         setupRequired: false,
       });
+    });
+
+    it('has no server key fingerprint: the server has no identity key any more (SIMPLIFY-1a)', async () => {
+      const response = await get('/meta');
+
+      expect(Object.keys(response.json<object>())).not.toContain(
+        'serverKeyFingerprint',
+      );
+      expect(response.body.toLowerCase()).not.toContain('fingerprint');
     });
 
     it('reads the name and version from the API package.json', () => {
@@ -260,6 +276,23 @@ describe.each(testTargets)('the routes on $name', (target) => {
       expect(text).not.toMatch(
         /localhost|127\.0\.0\.1|[A-Za-z]:\\|\/tmp|\/home/,
       );
+    });
+  });
+
+  describe('the removed server key route', () => {
+    it('answers 404 at /.well-known/osfpm/server-key, with or without setup, and the OpenAPI document does not list it', async () => {
+      for (const url of [
+        '/.well-known/osfpm/server-key',
+        `${API_PREFIX}/.well-known/osfpm/server-key`,
+      ]) {
+        const response = await ctx.app.inject({ method: 'GET', url });
+        expect(response.statusCode, url).toBe(404);
+        expect(response.body, url).not.toContain('publicKey');
+      }
+      const document = (await get('/openapi.json')).body;
+      expect(document).not.toContain('well-known');
+      expect(document).not.toContain('server-key');
+      expect(document).not.toContain('serverKeyFingerprint');
     });
   });
 
@@ -281,7 +314,6 @@ describe.each(testTargets)('the routes on $name', (target) => {
       expect(info.version).toBe(packageJson.version);
 
       const methodsByPath: Record<string, string[]> = {
-        '/.well-known/osfpm/server-key': ['get'],
         [`${API_PREFIX}/health`]: ['get'],
         [`${API_PREFIX}/health/ready`]: ['get'],
         [`${API_PREFIX}/meta`]: ['get'],
@@ -484,7 +516,11 @@ describe('the readiness check when the database is slow', () => {
 
   it('answers 503 after two seconds, and starts one query however many probes arrive', async () => {
     const { database, pending } = controlledDatabase();
-    const app = buildApp({ db: database, publicOrigin: TEST_PUBLIC_ORIGIN });
+    const app = buildApp({
+      db: database,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
+      dataKeys: TEST_DATA_KEYS,
+    });
     app.readiness.markReady();
     await app.ready();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -518,7 +554,11 @@ describe('the readiness check when the database is slow', () => {
 
   it('answers 200 when the database answers within the limit', async () => {
     const { database, pending } = controlledDatabase();
-    const app = buildApp({ db: database, publicOrigin: TEST_PUBLIC_ORIGIN });
+    const app = buildApp({
+      db: database,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
+      dataKeys: TEST_DATA_KEYS,
+    });
     app.readiness.markReady();
     await app.ready();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

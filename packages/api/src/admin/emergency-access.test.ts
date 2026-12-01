@@ -39,9 +39,8 @@ import {
 import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
-  TEST_KEYS_DIR,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { adminEnvironment, runCommand } from './test-support.js';
 
@@ -95,7 +94,7 @@ describe.each(testTargets)(
       `10.31.${Math.floor(addresses / 250)}.${(addresses++ % 250) + 1}`;
 
     /** The settings of every run: the server's own variables, with the test app's origin. */
-    const env = () => adminEnvironment(target.name, TEST_KEYS_DIR);
+    const env = () => adminEnvironment(target.name);
 
     /** Runs the command line over the test database, and keeps what it printed for the scans. */
     async function run(argv: string[], now?: Date) {
@@ -298,7 +297,7 @@ describe.each(testTargets)(
         await seedPassword(ctx.database, userId, OLD_PASSWORD, { now: NOW });
         await seedTotp(ctx.database, userId, {
           now: NOW,
-          dataKeys: TEST_SERVER_KEYS.dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         await generateRecoveryCodes(db(), userId, { now: NOW });
         const passkeys = [

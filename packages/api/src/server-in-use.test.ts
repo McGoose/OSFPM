@@ -2,15 +2,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DatabaseInUseError,
   markDatabaseInUse,
@@ -22,7 +14,7 @@ import {
   inUseHolders,
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
-import { createTestKeyDirectory } from '@osfpm/core/src/keys/test-support.js';
+import { TEST_DATA_KEYS } from '@osfpm/core/src/keys/test-support.js';
 import type { Config } from './config.js';
 import { describeStartupFailure, startServer } from './server.js';
 import type { StartupSteps } from './startup.js';
@@ -34,11 +26,8 @@ import type { StartupSteps } from './startup.js';
  * command holds it exclusively. The steps are swapped for ones that do nothing,
  * because the start-up work is not what is under test.
  */
-const keyDirectory = createTestKeyDirectory();
-afterAll(() => keyDirectory.remove());
-
 const BASE: Omit<Config, 'database'> = {
-  keysDir: keyDirectory.dir,
+  dataKeys: TEST_DATA_KEYS,
   host: '127.0.0.1',
   port: 0,
   logLevel: 'silent',

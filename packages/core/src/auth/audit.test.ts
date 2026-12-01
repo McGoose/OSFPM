@@ -1,5 +1,3 @@
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { eq, like, or, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PERMISSION_LISTS } from '../access/permission-lists.js';
@@ -18,11 +16,7 @@ import {
 } from '../db/schema/index.js';
 import { getTableName } from 'drizzle-orm';
 import { createMigratedDatabase, testTargets } from '../db/test-support.js';
-import { SERVER_KEY_FILES, type ServerKeys } from '../keys/server-keys.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
-} from '../keys/test-support.js';
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 import {
   narrowManagedSensitiveGrants,
   topUpAdministratorRoles,
@@ -88,13 +82,7 @@ import {
   recordAdminCommandRun,
 } from './admin-report.js';
 import { revokeSessionsOfPerson } from './admin-sessions.js';
-import { AUTH_AUDIT } from './shared.js';
-import {
-  acceptDataKeyLoss,
-  replaceServerIdentity,
-  rotateDataKey,
-} from './server-key-admin.js';
-import { bindServerKeys } from './server-key-binding.js';
+import { AUTH_AUDIT, RETIRED_AUTH_AUDIT } from './shared.js';
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
@@ -108,7 +96,6 @@ import {
   seedMembership,
   seedPassword,
   seedSession,
-  seedTotp,
   softwareAuthenticator,
   totpCodeAt,
   type SoftwareAuthenticator,
@@ -147,8 +134,6 @@ const LATER_SENSITIVE_LISTS = [
 describe.each(testTargets)('auth audit events on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let keyDirectory: TestKeyDirectory;
-  let serverKeys: ServerKeys;
 
   beforeAll(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
@@ -157,24 +142,9 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       baseUrl: 'https://osfpm.example.test',
       now: T0,
     });
-    // Likewise the server keys: the identity key is bound to the installation.
-    keyDirectory = createTestKeyDirectory();
-    ({ keys: serverKeys } = await bindServerKeys(database.db, {
-      keysDir: keyDirectory.dir,
-      now: T0,
-    }));
-    // An install made before secrets were sealed has one in plain text, which the
-    // next start-up seals.
-    await seedTotp(database, await seedActiveUser(database), {
-      dataKeys: serverKeys.dataKeys,
-      now: T0,
-      plain: true,
-    });
-    await bindServerKeys(database.db, { keysDir: keyDirectory.dir, now: T0 });
   });
   afterAll(async () => {
     await cleanup();
-    keyDirectory.remove();
   });
 
   const db = () => database.db;
@@ -330,14 +300,14 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
     });
     const enrolled = await enrolTotp(db(), securityId, {
       now: at(23 * MINUTE),
-      dataKeys: serverKeys.dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     if (!enrolled.ok) throw new Error('the authenticator was not set up');
     await confirmTotp(db(), {
       userId: securityId,
       code: totpCodeAt(enrolled.secret, at(24 * MINUTE)),
       now: at(24 * MINUTE),
-      dataKeys: serverKeys.dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     const { challenge } = await createLoginChallenge(db(), securityId, {
       kind: 'totp',
@@ -347,7 +317,7 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       challenge,
       code: totpCodeAt(enrolled.secret, at(25 * MINUTE)),
       now: at(25 * MINUTE),
-      dataKeys: serverKeys.dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     const recovery = await createSession(db(), {
       userId: securityId,
@@ -735,33 +705,28 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       details: { sealed: 1, unopenable: 0 },
       now: at(30 * MINUTE),
     });
-
-    // The key commands, last: they change the key directory and re-seal the secrets,
-    // which no flow above reads again. A rotation, then the loss of every data key is
-    // accepted (the folder is gone, as it is when a volume is lost).
-    await rotateDataKey(db(), {
-      keysDir: keyDirectory.dir,
-      now: at(31 * MINUTE),
-    });
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-      recursive: true,
-    });
-    await acceptDataKeyLoss(db(), {
-      keysDir: keyDirectory.dir,
-      now: at(32 * MINUTE),
-    });
-    // The identity file is lost too, and a new identity is made.
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.identity));
-    await replaceServerIdentity(db(), {
-      keysDir: keyDirectory.dir,
-      now: at(33 * MINUTE),
-    });
   });
 
   it('records every kind of action the services take', async () => {
     const seen = new Set((await authEvents()).map((event) => event.category));
     // From the list in code, so a new category without an event here fails.
     expect([...seen].sort()).toEqual(Object.values(AUTH_AUDIT).sort());
+  });
+
+  it('writes none of the categories that servers before SIMPLIFY-1a wrote, which old rows keep', async () => {
+    // Those rows stay in a database that was upgraded (events are never deleted), but
+    // nothing writes them any more, so none is in the list of what the services write.
+    expect(
+      RETIRED_AUTH_AUDIT.filter((category) =>
+        (Object.values(AUTH_AUDIT) as string[]).includes(category),
+      ),
+    ).toEqual([]);
+    const seen = (await authEvents()).map((event) => event.category);
+    expect(
+      seen.filter((category) =>
+        RETIRED_AUTH_AUDIT.some((retired) => retired === category),
+      ),
+    ).toEqual([]);
   });
 
   it('records a command of the admin command line, from the system, about the installation, with its name, its outcome and counts and nothing else', async () => {
@@ -788,67 +753,6 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       'sealed',
       'unopenable',
     ]);
-  });
-
-  it('records a data key rotated and the loss of the data keys accepted, from the system, about the installation, with counts and no key or id', async () => {
-    const facts = await readInstallationFacts(db());
-    const [rotated] = await byCategory(AUTH_AUDIT.dataKeyRotated);
-    const [accepted] = await byCategory(AUTH_AUDIT.dataKeyLossAccepted);
-
-    expect(await byCategory(AUTH_AUDIT.dataKeyRotated)).toHaveLength(1);
-    expect(await byCategory(AUTH_AUDIT.dataKeyLossAccepted)).toHaveLength(1);
-    expect(rotated).toMatchObject({
-      action: 'rotate',
-      actorType: 'system',
-      actorId: null,
-      targetType: 'installation',
-      targetId: facts.installationId,
-      occurredAt: at(31 * MINUTE),
-    });
-    expect(Object.keys(rotated!.details as object).sort()).toEqual([
-      'resealed',
-      'unopenable',
-    ]);
-    // The one sealed secret of this scene was re-sealed under the new key.
-    expect(rotated!.details).toMatchObject({ resealed: 1, unopenable: 0 });
-    expect(accepted).toMatchObject({
-      action: 'accept',
-      actorType: 'system',
-      actorId: null,
-      targetType: 'installation',
-      targetId: facts.installationId,
-      occurredAt: at(32 * MINUTE),
-    });
-    expect(Object.keys(accepted!.details as object)).toEqual(['unopenable']);
-    // The data keys were gone: every sealed secret is one that cannot be opened.
-    expect(accepted!.details).toMatchObject({ unopenable: 1 });
-  });
-
-  it('records the server identity replaced, from the system, about the installation, with the old and the new fingerprint and nothing else', async () => {
-    const facts = await readInstallationFacts(db());
-    const [replaced] = await byCategory(AUTH_AUDIT.serverIdentityReplaced);
-
-    expect(await byCategory(AUTH_AUDIT.serverIdentityReplaced)).toHaveLength(1);
-    expect(replaced).toMatchObject({
-      action: 'replace',
-      actorType: 'system',
-      actorId: null,
-      targetType: 'installation',
-      targetId: facts.installationId,
-      occurredAt: at(33 * MINUTE),
-    });
-    expect(Object.keys(replaced!.details as object).sort()).toEqual([
-      'newFingerprint',
-      'oldFingerprint',
-    ]);
-    const details = replaced!.details as {
-      oldFingerprint: string;
-      newFingerprint: string;
-    };
-    // The old one is the key start-up bound, the new one is what the installation stores now.
-    expect(details.oldFingerprint).toBe(serverKeys.identity.fingerprint);
-    expect(details.newFingerprint).toBe(facts.storedFingerprint);
-    expect(details.newFingerprint).not.toBe(details.oldFingerprint);
   });
 
   it('records a session as created, with its method, for its user', async () => {

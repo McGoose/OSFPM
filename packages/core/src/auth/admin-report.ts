@@ -6,7 +6,6 @@ import {
   type UserStatus,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
-import { publicKeyFingerprint } from '../keys/identity.js';
 import { normaliseEmail } from './login-user.js';
 import {
   AUTH_AUDIT,
@@ -18,21 +17,17 @@ import {
 /**
  * What the admin command line (`packages/api/src/admin/`, decision D-64) asks the
  * database about an installation, and the one audit event it writes for a command
- * that changes nothing. Only counts, the installation's id, dates and the public
- * key's fingerprint leave here: no name, no address and no key (CLAUDE.md,
- * Privacy rule). `findAdminPerson` turns what an operator types to name a person
- * into an account, as an id and a status. The commands that change keys are in
- * `server-key-admin.ts`, the one that makes emergency access links is in
- * `emergency-access.ts` and the one that ends sessions is in `admin-sessions.ts`.
+ * that changes nothing. Only counts, the installation's id and dates leave here: no
+ * name, no address and no key (CLAUDE.md, Privacy rule). `findAdminPerson` turns
+ * what an operator types to name a person into an account, as an id and a status.
+ * The one that makes emergency access links is in `emergency-access.ts` and the one
+ * that ends sessions is in `admin-sessions.ts`.
  */
 
 /** The commands of the admin command line, as the audit trail names them. */
 export const ADMIN_COMMANDS = [
   'info',
   'doctor',
-  'rotate-data-key',
-  'accept-data-key-loss',
-  'new-identity',
   'emergency-access',
   'revoke-sessions',
   'run-cleanups',
@@ -47,10 +42,6 @@ export type InstallationFacts = {
   readonly installationId: string | null;
   /** When first-run setup finished, or null while it has not. */
   readonly setupCompletedAt: Date | null;
-  /** The identity public key the installation stored (raw 32 bytes, base64url): public. Null before one was bound. */
-  readonly storedPublicKey: string | null;
-  /** `publicKeyFingerprint` of `storedPublicKey`. Public. */
-  readonly storedFingerprint: string | null;
   /** The organisations that are not deleted. */
   readonly organisations: number;
   /** The users that are not deleted, by status, and how many are deleted. */
@@ -64,8 +55,8 @@ export type InstallationFacts = {
 
 /**
  * Reads the facts about this installation that the admin command line reports:
- * its id, whether and when setup finished, the stored identity key, and how many
- * organisations and users there are. It lists the columns it needs and never
+ * its id, whether and when setup finished, and how many organisations and users
+ * there are. It lists the columns it needs and never
  * selects a user's row (CLAUDE.md, Data rules): no name and no address is read at
  * all. A read, which takes no lock; it checks no permission, because the command
  * line is the operator's, run with shell access to the server (decision D-64).
@@ -78,7 +69,6 @@ export function readInstallationFacts(tx: Tx): Promise<InstallationFacts> {
     const [row] = await tx
       .select({
         id: installation.id,
-        serverPublicKey: installation.serverPublicKey,
         setupCompletedAt: installation.setupCompletedAt,
       })
       .from(installation)
@@ -111,13 +101,9 @@ export function readInstallationFacts(tx: Tx): Promise<InstallationFacts> {
           break;
       }
     }
-    const storedPublicKey = row?.serverPublicKey ?? null;
     return {
       installationId: row?.id ?? null,
       setupCompletedAt: row?.setupCompletedAt ?? null,
-      storedPublicKey,
-      storedFingerprint:
-        storedPublicKey === null ? null : publicKeyFingerprint(storedPublicKey),
       organisations: organisations?.total ?? 0,
       users: { ...users, deleted: deleted?.total ?? 0 },
     };
@@ -200,7 +186,7 @@ export function findAdminPerson(
 export type AdminOutcome =
   /** It did what it is for. */
   | 'completed'
-  /** It looked, and there was nothing to do (a key command whose job was already done). */
+  /** It looked, and there was nothing to do. */
   | 'nothing-to-do'
   /** It was refused for a reason about the installation's state, and changed nothing. */
   | 'refused';
@@ -211,8 +197,8 @@ export type AdminOutcome =
  * event of its own. It names the command, how it ended and the counts the caller
  * gives, and the installation when there is one. `details` are counts, booleans and
  * fixed words only: the caller keeps every key, key id, secret, address and URL out
- * (CLAUDE.md, Data rules: the admin command line prints and audits counts, ids and
- * fingerprints and nothing else). Only the admin command line calls it.
+ * (CLAUDE.md, Data rules: the admin command line prints and audits counts and ids
+ * and nothing else). Only the admin command line calls it.
  *
  * @throws RecordWriteError when the database refuses the row.
  */

@@ -27,10 +27,6 @@ import {
   createMigratedDatabase,
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
-} from '@osfpm/core/src/keys/test-support.js';
 import { TRANSIENT_CLEANUPS } from '@osfpm/core/src/retention/transient-cleanups.js';
 import { adminEnvironment, runCommand } from './test-support.js';
 
@@ -53,22 +49,19 @@ const TABLES = [...TRANSIENT_CLEANUPS.keys()];
 describe.each(testTargets)('the run-cleanups command on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let keyDirectory: TestKeyDirectory;
 
   beforeEach(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
-    keyDirectory = createTestKeyDirectory();
     await seedInstallation(database);
   });
   afterEach(async () => {
     await cleanup();
-    keyDirectory.remove();
   });
 
   const db = () => database.db;
   const run = () =>
     runCommand(['run-cleanups'], {
-      env: adminEnvironment(target.name, keyDirectory.dir),
+      env: adminEnvironment(target.name),
       database,
       now: () => NOW,
     });

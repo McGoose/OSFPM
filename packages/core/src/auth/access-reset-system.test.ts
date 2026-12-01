@@ -49,10 +49,9 @@ import {
   type ResetScene,
 } from './test-support.js';
 import { hashToken } from './tokens.js';
-import { useTestServerKeys } from '../keys/test-support.js';
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 /** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
 
 /**
  * Reset links that the system issues (P-09a2, decision D-81): the emergency access of
@@ -646,7 +645,7 @@ describe.each(testTargets)(
         await seedPassword(database, userId, OLD_PASSWORD, { now: T0 });
         await seedTotp(database, userId, {
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
         await generateRecoveryCodes(db(), userId, { now: T0 });
         const livePasskeys = [
