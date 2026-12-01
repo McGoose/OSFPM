@@ -8,6 +8,7 @@ import {
 import { normaliseEmail } from '@osfpm/core/src/auth/login-user.js';
 import { createSession } from '@osfpm/core/src/auth/sessions.js';
 import { checkSetupCode } from '@osfpm/core/src/auth/setup-code.js';
+import { isAllowedName } from '@osfpm/core/src/auth/text.js';
 import { isEmailShaped } from '@osfpm/core/src/auth/users.js';
 import { setSessionCookie } from '../auth/cookie.js';
 import { deviceOf } from '../auth/login-routes.js';
@@ -69,7 +70,10 @@ const organisationInput = z.object({
     .trim()
     .min(1)
     .max(200)
-    .describe('The name of the organisation.'),
+    .refine(isAllowedName)
+    .describe(
+      'The name of the organisation. No control characters, and none that change the direction of the text.',
+    ),
   country: z
     .string()
     .regex(/^[A-Z]{2}$/)
@@ -107,7 +111,10 @@ const adminInput = z.object({
     .trim()
     .min(1)
     .max(200)
-    .describe('The name shown for the user.'),
+    .refine(isAllowedName)
+    .describe(
+      'The name shown for the user. No control characters, and none that change the direction of the text.',
+    ),
   password: z
     .string()
     .min(1)

@@ -121,6 +121,29 @@ export type BuildAppOptions = {
 };
 
 /**
+ * How long a client has to send a whole request, headers and body. Without it a
+ * request may arrive slowly for as long as its sender likes, holding a connection,
+ * and may finish long after the check that let it in (SEC-01a, HTTP-1). Every
+ * request here is small, so even a slow mobile link fits. Node looks for late
+ * requests every 30 seconds, so one is cut off between 30 and 60 seconds.
+ *
+ * The headers get the same limit (`headersTimeout`): Node's default is 60 seconds,
+ * and when the headers get longer than the whole request Node swaps the two, which
+ * lets a slow body take 60 seconds, 90 before it is noticed. It is an `http` option
+ * so that it reaches every server Fastify makes when `localhost` is two addresses.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * How long a connection may stay silent before the server closes it, while a
+ * request is arriving or being answered (a connection waiting for its next request
+ * is closed by the keep-alive timeout). Twice the request timeout, so the server
+ * never cuts off its own slow work, such as hashing a password behind a queue of
+ * other attempts on the same account (SEC-01a, HTTP-1).
+ */
+const CONNECTION_TIMEOUT_MS = 60_000;
+
+/**
  * Builds the API without listening, so a test can use `app.inject()` and the
  * server entry can call `app.listen()`. Routes live under `/api/v1`, one
  * Fastify plugin per area, so a module adds its own plugin and its routes
@@ -151,6 +174,9 @@ export function buildApp(options: BuildAppOptions) {
     logController: createLogController(),
     genReqId: () => newId(),
     requestIdHeader: false,
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    connectionTimeout: CONNECTION_TIMEOUT_MS,
+    http: { headersTimeout: REQUEST_TIMEOUT_MS },
     trustProxy:
       options.trustedProxies !== undefined && options.trustedProxies.length > 0
         ? [...options.trustedProxies]

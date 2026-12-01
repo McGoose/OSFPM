@@ -4,6 +4,7 @@ import { AuthInputError } from '@osfpm/core/src/auth/errors.js';
 import { acceptInvite, inspectInvite } from '@osfpm/core/src/auth/invites.js';
 import { normaliseEmail } from '@osfpm/core/src/auth/login-user.js';
 import { createSession } from '@osfpm/core/src/auth/sessions.js';
+import { isAllowedName } from '@osfpm/core/src/auth/text.js';
 import { isEmailShaped } from '@osfpm/core/src/auth/users.js';
 import { setSessionCookie, SESSION_COOKIE } from '../auth/cookie.js';
 import { deviceOf } from '../auth/login-routes.js';
@@ -44,7 +45,10 @@ const accountInput = z.object({
     .trim()
     .min(1)
     .max(200)
-    .describe('The name shown for the user.'),
+    .refine(isAllowedName)
+    .describe(
+      'The name shown for the user. No control characters, and none that change the direction of the text.',
+    ),
   password: z
     .string()
     .min(1)
