@@ -69,7 +69,7 @@ Monorepo under `packages/`: `core`, `api`, `worker`, one package per module, `sd
   4. Then that user's session rows. `requireLiveSession` reads the calling session `FOR SHARE`.
   5. Then that user's token rows.
   6. Then that user's access profile row.
-- A service that changes sign-in, or hands out a link, re-reads the calling session right after `lockUser`.
+- A service that changes sign-in, or hands out a link or a token, re-reads the calling session right after `lockUser`.
 
 ## Code rules
 
