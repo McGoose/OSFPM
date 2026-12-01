@@ -20,10 +20,6 @@ import {
   createMigratedDatabase,
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
-} from '@osfpm/core/src/keys/test-support.js';
 import { adminEnvironment, runCommand } from './test-support.js';
 
 /**
@@ -44,23 +40,20 @@ const tokens = (n: number) => `${n} API token${n === 1 ? '' : 's'}`;
 describe.each(testTargets)('the revoke-sessions command on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let keyDirectory: TestKeyDirectory;
   let scene: ResetScene;
 
   beforeAll(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
-    keyDirectory = createTestKeyDirectory();
     scene = await seedResetScene(database, NOW);
   });
   afterAll(async () => {
     await cleanup();
-    keyDirectory.remove();
   });
 
   const db = () => database.db;
   const run = (...argv: string[]) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name, keyDirectory.dir),
+      env: adminEnvironment(target.name),
       database,
       now: () => NOW,
     });
@@ -270,7 +263,7 @@ describe.each(testTargets)('the revoke-sessions command on $name', (target) => {
       };
       const runHere = (...argv: string[]) =>
         runCommand(argv, {
-          env: adminEnvironment(target.name, keyDirectory.dir),
+          env: adminEnvironment(target.name),
           database: fresh.database,
           now: () => NOW,
         });

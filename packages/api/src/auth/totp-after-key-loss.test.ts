@@ -16,13 +16,15 @@ import {
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
-import { loadServerKeys } from '@osfpm/core/src/keys/server-keys.js';
-import { createTestKeyDirectory } from '@osfpm/core/src/keys/test-support.js';
+import {
+  testDataKeys,
+  testSecretKey,
+} from '@osfpm/core/src/keys/test-support.js';
 import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { SESSION_COOKIE } from './cookie.js';
 
@@ -31,7 +33,8 @@ const PASSWORD = 'harbour-warehouse-night-shoot';
 
 /**
  * What a person whose authenticator secret can no longer be opened goes through
- * (the data keys were lost and the loss was accepted, P-09a1): the password step is
+ * (the server holds another secret key than the one that sealed it: it was lost or
+ * set wrong, P-09a1, SIMPLIFY-1a): the password step is
  * answered with the code step as always, and the code step fails with the same 401 as
  * a wrong code. They sign in another way, set up an authenticator app again, and it
  * works. A secret the server can open still blocks a second setup.
@@ -40,7 +43,6 @@ describe.each(testTargets)(
   'an authenticator whose secret cannot be opened, over HTTP, on $name',
   (target: TestTarget) => {
     let ctx: Awaited<ReturnType<typeof createTestApp>>;
-    const lost = createTestKeyDirectory();
     let addresses = 0;
 
     beforeAll(async () => {
@@ -50,7 +52,6 @@ describe.each(testTargets)(
     });
     afterAll(async () => {
       await ctx.close();
-      lost.remove();
     });
 
     const db = () => ctx.database.db;
@@ -88,7 +89,7 @@ describe.each(testTargets)(
     });
 
     /** A person with a password and a confirmed authenticator sealed with `ring`. */
-    async function person(ring = TEST_SERVER_KEYS.dataKeys) {
+    async function person(ring = TEST_DATA_KEYS) {
       const userId = await seedActiveUser(ctx.database);
       await seedPassword(ctx.database, userId, PASSWORD);
       const secret = await seedTotp(ctx.database, userId, {
@@ -99,8 +100,10 @@ describe.each(testTargets)(
     }
 
     it('gets the one failure for a wrong code at the code step, signs in with a recovery code, sets up again, and signs in with the new app', async () => {
-      const keys = loadServerKeys(lost.dir).dataKeys;
-      const bob = await person(keys);
+      // Sealed with another secret key than the one the server holds.
+      const bob = await person(
+        testDataKeys({ current: testSecretKey('the lost key') }),
+      );
       const [recoveryCode] = await generateRecoveryCodes(db(), bob.userId, {
         now: new Date(),
       });

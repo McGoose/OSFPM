@@ -295,6 +295,13 @@
       "when": 1796078221021,
       "tag": "0041_sec01a_revocations",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796163495653,
+      "tag": "0042_simplify1a_drop_server_public_key",
+      "breakpoints": true
     }
   ]
 }

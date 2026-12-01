@@ -22,7 +22,7 @@ import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { SESSION_COOKIE } from './cookie.js';
 
@@ -166,7 +166,7 @@ describe.each(testTargets)(
       await seedPassword(ctx.database, b, PASSWORD_B);
       const emailB = await emailOf(ctx.database, b);
       const secretB = await seedTotp(ctx.database, b, {
-        dataKeys: TEST_SERVER_KEYS.dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       for (const [label, value] of [
         ['a password', PASSWORD_A],

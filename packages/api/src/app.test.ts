@@ -1,3 +1,4 @@
+import { TEST_DATA_KEYS } from '@osfpm/core/src/keys/test-support.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId } from '@osfpm/core/src/db/ids.js';
 import { testTargets } from '@osfpm/core/src/db/test-support.js';
@@ -82,7 +83,11 @@ describe('the app without a logger', () => {
     const { buildApp } = await import('./app.js');
     const { createDatabase } = await import('@osfpm/core/src/db/client.js');
     const database = createDatabase({ driver: 'pglite' });
-    const app = buildApp({ db: database, publicOrigin: TEST_PUBLIC_ORIGIN });
+    const app = buildApp({
+      db: database,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
+      dataKeys: TEST_DATA_KEYS,
+    });
     try {
       const response = await app.inject({ method: 'GET', url: '/nowhere' });
       expect(response.statusCode).toBe(404);

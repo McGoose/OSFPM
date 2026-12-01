@@ -66,38 +66,11 @@ export const AUTH_AUDIT = {
   passkeyRevoked: 'auth.passkey-revoked',
   installationCreated: 'auth.installation-created',
   /**
-   * The public key of the server's identity key pair was stored on the
-   * installation, the first time the server started with that key (spec, section
-   * Cryptography and keys). Holds the algorithm and the key's fingerprint, both
-   * public, and never a key file.
+   * Start-up re-sealed authenticator secrets that the previous secret key had sealed,
+   * with the current one (SIMPLIFY-1a). Holds the count and nothing that names a
+   * person, a secret or a key (spec, section Cryptography and keys).
    */
-  serverKeyBound: 'auth.server-key-bound',
-  /**
-   * Start-up sealed the authenticator secrets that were still stored as plain
-   * base32 (the install was made before they were sealed). Holds the count and
-   * nothing that names a person or a secret (spec, section Cryptography and keys).
-   */
-  totpSecretsEncrypted: 'auth.totp-secrets-encrypted',
-  /**
-   * The admin command `rotate-data-key` added a data key, made it current and
-   * re-sealed the authenticator secrets that an older key had sealed (P-09a1). Holds
-   * how many it re-sealed and how many it could not open, and no key, key id or
-   * person (spec, section Cryptography and keys).
-   */
-  dataKeyRotated: 'auth.data-key-rotated',
-  /**
-   * The admin command `accept-data-key-loss` made a fresh data key for an install whose
-   * data keys were gone (P-09a1). Holds how many authenticator secrets cannot be opened
-   * and so stay unusable until their people set up again, and no key, key id or person.
-   */
-  dataKeyLossAccepted: 'auth.data-key-loss-accepted',
-  /**
-   * The admin command `new-identity` made a new identity key for an install whose
-   * identity file was lost, and replaced the public key the installation stored (P-09a1).
-   * The server's published identity changed. Holds the old and the new fingerprint, both
-   * public, and never a key file (spec, section Cryptography and keys).
-   */
-  serverIdentityReplaced: 'auth.server-identity-replaced',
+  totpSecretsResealed: 'auth.totp-secrets-resealed',
   setupCheckFailed: 'auth.setup-check-failed',
   setupCompleted: 'auth.setup-completed',
   userCreated: 'auth.user-created',
@@ -152,6 +125,22 @@ export const AUTH_AUDIT = {
    */
   adminCommandRun: 'admin.command-run',
 } as const;
+
+/**
+ * Categories that servers before SIMPLIFY-1a wrote and this one never does: the
+ * identity key was bound, plain authenticator secrets were sealed, and the admin
+ * commands `rotate-data-key`, `accept-data-key-loss` and `new-identity` ran. Those
+ * were written before SIMPLIFY-1a; their rows stay in the audit trail with these
+ * names (events are never deleted), so a check that lists every category a database
+ * may hold lists these too. Nothing writes them.
+ */
+export const RETIRED_AUTH_AUDIT = [
+  'auth.server-key-bound',
+  'auth.totp-secrets-encrypted',
+  'auth.data-key-rotated',
+  'auth.data-key-loss-accepted',
+  'auth.server-identity-replaced',
+] as const;
 
 /** Details of an auth audit event: scalar values only, so nothing nested can hide a secret. */
 export type AuthAuditDetails = Record<string, string | number | boolean | null>;

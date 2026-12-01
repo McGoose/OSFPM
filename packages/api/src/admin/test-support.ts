@@ -1,5 +1,6 @@
 import { auditEvent } from '@osfpm/core/src/db/schema/index.js';
 import type { Database } from '@osfpm/core/src/db/client.js';
+import { TEST_SECRET_KEY_BASE64 } from '@osfpm/core/src/keys/test-support.js';
 import { runAdmin } from './run.js';
 import type { AdminContext } from './session.js';
 
@@ -27,16 +28,18 @@ export const DATABASE_URL_PARTS = [
 /**
  * The environment of a command run: the server's own variables. With PostgreSQL it
  * carries `FAKE_DATABASE_URL`, which is never opened because the test gives the
- * command a database of its own; with PGlite, an in-memory data directory.
+ * command a database of its own; with PGlite, an in-memory data directory. The
+ * secret key is the test key unless `extra` says otherwise. A new object every time:
+ * `loadConfig` deletes the secret key variables from the one it is given, so a test
+ * that runs two commands needs two environments.
  */
 export function adminEnvironment(
   driver: 'postgres' | 'pglite',
-  keysDir: string,
   extra: Record<string, string> = {},
 ): Record<string, string> {
   return {
     OSFPM_PUBLIC_URL: 'https://osfpm.example.test',
-    OSFPM_KEYS_DIR: keysDir,
+    OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
     ...(driver === 'postgres'
       ? { DATABASE_URL: FAKE_DATABASE_URL }
       : { OSFPM_DATA_DIR: 'memory://' }),

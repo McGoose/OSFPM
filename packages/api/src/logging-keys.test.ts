@@ -1,6 +1,5 @@
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { SERVER_KEY_FILES } from '@osfpm/core/src/keys/server-keys.js';
 import { loggerOptions, REDACTED } from './logging.js';
 
 /** A value that must never reach a log line. */
@@ -48,6 +47,36 @@ describe('key material in a log line', () => {
     expect(log).toContain('kept');
   });
 
+  it('masks the secret key by every name it goes by: secretKey, SECRET_KEY, the four variables, at any depth', async () => {
+    const { app, lines } = await logger();
+    const names = [
+      'secretKey',
+      'SECRET_KEY',
+      'secret_key',
+      'previousSecretKey',
+      'OSFPM_SECRET_KEY',
+      'OSFPM_SECRET_KEY_FILE',
+      'OSFPM_SECRET_KEY_PREVIOUS',
+      'OSFPM_SECRET_KEY_PREVIOUS_FILE',
+    ];
+    const flat = Object.fromEntries(
+      names.map((name, index) => [name, `${SECRET}-flat${index}`]),
+    );
+    const nested = Object.fromEntries(
+      names.map((name, index) => [name, `${SECRET}-deep${index}`]),
+    );
+    app.log.info(
+      { ...flat, config: { env: nested }, status: 'kept' },
+      'by hand',
+    );
+    app.log.info({ env: nested }, 'an environment, logged by mistake');
+    await app.close();
+    const log = lines.join('');
+    expect(log).not.toContain(SECRET);
+    expect(log).toContain(REDACTED);
+    expect(log).toContain('kept');
+  });
+
   it('masks a private key as PEM text wherever it sits in a string, whole', async () => {
     const { app, lines } = await logger();
     app.log.info({ field: PEM, other: 'kept' }, `the file said ${PEM}`);
@@ -57,24 +86,6 @@ describe('key material in a log line', () => {
     expect(log).not.toContain(SECRET);
     expect(log).not.toContain('PRIVATE KEY');
     expect(log).not.toContain('MC4CAQ');
-    expect(log).toContain('kept');
-  });
-
-  it('masks the name of the identity file and of a data key file, wherever a string names them', async () => {
-    const { app, lines } = await logger();
-    app.log.info(
-      {
-        path: `/srv/osfpm/keys/${SERVER_KEY_FILES.identity}`,
-        folder: `/srv/osfpm/keys/${SERVER_KEY_FILES.dataKeysDirectory}/01900000-0000-7000-8000-000000000001.key`,
-        other: 'kept',
-      },
-      `could not read /srv/osfpm/keys/${SERVER_KEY_FILES.identity}`,
-    );
-    await app.close();
-    const log = lines.join('');
-    expect(log).not.toContain(SERVER_KEY_FILES.identity);
-    expect(log).not.toContain(SERVER_KEY_FILES.dataKeysDirectory);
-    expect(log).not.toContain('01900000-0000-7000-8000-000000000001');
     expect(log).toContain('kept');
   });
 

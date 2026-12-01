@@ -8,12 +8,6 @@ import {
 import { runDoctor } from './doctor.js';
 import { runEmergencyAccess } from './emergency-access.js';
 import { runInfo } from './info.js';
-import {
-  NEW_IDENTITY_NEEDS_CONFIRMATION,
-  runAcceptDataKeyLoss,
-  runNewIdentity,
-  runRotateDataKey,
-} from './key-commands.js';
 import { runRevokeSessions } from './revoke-sessions.js';
 import { runCleanups } from './run-cleanups.js';
 import {
@@ -54,12 +48,6 @@ async function runGuarded(
           session,
           context,
         );
-      case 'rotate-data-key':
-        return await runRotateDataKey(config, session, context);
-      case 'accept-data-key-loss':
-        return await runAcceptDataKeyLoss(config, session, context);
-      case 'new-identity':
-        return await runNewIdentity(config, session, context);
       case 'emergency-access':
         return await runEmergencyAccess(request, config, session, context);
       case 'revoke-sessions':
@@ -101,12 +89,6 @@ export async function runAdmin(
   if ('help' in request) {
     context.stdout.write(USAGE);
     return EXIT.done;
-  }
-  // Before anything is opened: a command that cannot be undone does nothing, and
-  // touches no database, until the operator has said it is meant.
-  if (request.command === 'new-identity' && !request.confirmNewIdentity) {
-    context.stderr.write(`${NEW_IDENTITY_NEEDS_CONFIRMATION}\n`);
-    return EXIT.refused;
   }
   try {
     return request.command === 'doctor'

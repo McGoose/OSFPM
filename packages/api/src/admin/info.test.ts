@@ -1,8 +1,6 @@
-import { copyFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedOrganisation } from '@osfpm/core/src/access/test-fixtures.js';
-import { bindServerKeys } from '@osfpm/core/src/auth/server-key-binding.js';
 import {
   markSetupComplete,
   markUserDeleted,
@@ -22,14 +20,11 @@ import {
   createMigratedDatabase,
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
-import type { ServerKeys } from '@osfpm/core/src/keys/server-keys.js';
 import {
-  loadServerKeys,
-  SERVER_KEY_FILES,
-} from '@osfpm/core/src/keys/server-keys.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
+  TEST_DATA_KEYS,
+  TEST_SECRET_KEY_BASE64,
+  testDataKeys,
+  testSecretKey,
 } from '@osfpm/core/src/keys/test-support.js';
 import { PACKAGE_VERSION } from '../package-info.js';
 import {
@@ -45,38 +40,29 @@ const T0 = new Date('2026-03-02T09:00:00.000Z');
 describe.each(testTargets)('the admin command info on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let keyDirectory: TestKeyDirectory;
-  let otherKeyDirectory: TestKeyDirectory;
-  let bound: { keys: ServerKeys };
   let installationId: string;
 
   beforeEach(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
-    keyDirectory = createTestKeyDirectory();
-    otherKeyDirectory = createTestKeyDirectory();
     installationId = await seedInstallation(database);
-    bound = await bindServerKeys(database.db, {
-      keysDir: keyDirectory.dir,
-      now: T0,
-    });
   });
   afterEach(async () => {
     await cleanup();
-    keyDirectory.remove();
-    otherKeyDirectory.remove();
   });
 
-  const run = (...argv: string[]) =>
+  const run = (...argv: string[]) => runWith({}, ...argv);
+  /** Runs a command with more settings: another secret key, say. */
+  const runWith = (environment: Record<string, string>, ...argv: string[]) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name, keyDirectory.dir),
+      env: adminEnvironment(target.name, environment),
       database,
       now: () => T0,
     });
 
   /** Four kinds of user and secret, one organisation, setup complete. Returns what a name or an address would have been. */
   async function populate() {
-    const stranger = loadServerKeys(otherKeyDirectory.dir).dataKeys;
-    const dataKeys = bound.keys.dataKeys;
+    const stranger = testDataKeys({ current: testSecretKey('stranger') });
+    const dataKeys = TEST_DATA_KEYS;
     const a = await seedActiveUser(database);
     const b = await seedActiveUser(database);
     const invited = await seedUserWithStatus(database, 'invited');
@@ -104,11 +90,10 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     expect(lines).toContain(`Installation id: ${installationId}`);
     expect(lines).toContain(`Database: ${target.name}`);
     expect(lines).toContain(`Setup: complete since ${T0.toISOString()}`);
-    expect(lines).toContain(`Identity key: ${bound.keys.identity.fingerprint}`);
-    expect(lines).toContain('Identity key file: matches the stored key');
-    expect(lines).toContain('Data key files: 1');
+    // No identity key and no key files: the server has neither any more.
+    expect(stdout).not.toMatch(/identity|key file/i);
     expect(lines).toContain(
-      'Authenticator secrets: 3 sealed, 1 plain, 1 sealed but cannot be opened',
+      'Authenticator secrets: 4 stored, 2 cannot be opened',
     );
     expect(lines).toContain('Organisations: 1');
     expect(lines).toContain(
@@ -135,8 +120,6 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       'database',
       'migrations',
       'setup',
-      'identity',
-      'dataKeys',
       'totpSecrets',
       'organisations',
       'users',
@@ -151,13 +134,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       installationId,
       database: { driver: target.name },
       setup: { complete: true, completedAt: T0.toISOString() },
-      identity: {
-        storedFingerprint: bound.keys.identity.fingerprint,
-        keyFile: 'matches',
-        keyFileProblem: null,
-      },
-      dataKeys: { files: 1 },
-      totpSecrets: { sealed: 3, plain: 1, unopenable: 1 },
+      totpSecrets: { stored: 4, unopenable: 2 },
       organisations: 1,
       users: { invited: 1, active: 2, disabled: 1, deleted: 1 },
     });
@@ -187,9 +164,8 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       details: {
         command: 'info',
         outcome: 'completed',
-        sealed: 3,
-        plain: 1,
-        unopenable: 1,
+        stored: 4,
+        unopenable: 2,
         organisations: 1,
         users: 4,
       },
@@ -227,87 +203,42 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       expect(everything).not.toContain(person.displayName);
     }
     for (const { secret } of stored) expect(everything).not.toContain(secret);
-    expect(everything).not.toContain(bound.keys.dataKeys.currentKeyId);
+    expect(everything).not.toContain(TEST_DATA_KEYS.currentKeyId);
+    expect(everything).not.toContain(TEST_SECRET_KEY_BASE64);
     expect(everything).not.toContain('PRIVATE KEY');
-    expect(everything).not.toContain(keyDirectory.dir);
     for (const part of DATABASE_URL_PARTS) {
       expect(everything).not.toContain(part);
     }
   });
 
-  it('counts every sealed secret as one that cannot be opened when the data keys are gone, and says how many data key files there are', async () => {
+  it('counts every secret as one that cannot be opened when the secret key is another one', async () => {
     await populate();
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-      recursive: true,
-    });
 
-    const { code, stdout } = await run('info', '--json');
+    const { code, stdout } = await runWith(
+      { OSFPM_SECRET_KEY: testSecretKey('another key').toString('base64') },
+      'info',
+      '--json',
+    );
 
     expect(code).toBe(0);
-    const report = JSON.parse(stdout) as {
-      totpSecrets: unknown;
-      dataKeys: unknown;
-    };
-    expect(report.totpSecrets).toEqual({ sealed: 3, plain: 1, unopenable: 3 });
-    expect(report.dataKeys).toEqual({ files: 0 });
+    const report = JSON.parse(stdout) as { totpSecrets: unknown };
+    expect(report.totpSecrets).toEqual({ stored: 4, unopenable: 4 });
   });
 
-  describe('the identity key file', () => {
-    const keyFile = async () => {
-      const { stdout } = await run('info', '--json');
-      return (JSON.parse(stdout) as { identity: unknown }).identity;
+  it('counts a secret that the previous key sealed as one that opens while OSFPM_SECRET_KEY_PREVIOUS is set', async () => {
+    await populate();
+    const rotated = {
+      OSFPM_SECRET_KEY: testSecretKey('after the rotation').toString('base64'),
+      OSFPM_SECRET_KEY_PREVIOUS: TEST_SECRET_KEY_BASE64,
     };
 
-    it('is missing when the installation stored a key and the file is gone', async () => {
-      rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.identity));
+    const { stdout } = await runWith(rotated, 'info', '--json');
 
-      expect(await keyFile()).toEqual({
-        storedFingerprint: bound.keys.identity.fingerprint,
-        keyFile: 'missing',
-        keyFileProblem: null,
-      });
-    });
-
-    it('does not match when the file holds another installation’s key', async () => {
-      rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.identity));
-      const other = loadServerKeys(otherKeyDirectory.dir);
-      copyFileSync(
-        join(otherKeyDirectory.dir, SERVER_KEY_FILES.identity),
-        join(keyDirectory.dir, SERVER_KEY_FILES.identity),
-      );
-
-      const identity = (await keyFile()) as { keyFile: string };
-
-      expect(identity.keyFile).toBe('does-not-match');
-      // The fingerprint printed is the stored one, not the file's.
-      expect(JSON.stringify(identity)).not.toContain(
-        other.identity.fingerprint,
-      );
-    });
-
-    it('cannot be used when it is not an identity key, and says only why in a fixed word', async () => {
-      rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.identity));
-      writeFileSync(
-        join(keyDirectory.dir, SERVER_KEY_FILES.identity),
-        'not a key at all',
-        { mode: 0o600 },
-      );
-
-      const { stdout } = await run('info');
-
-      expect(stdout).toContain('Identity key file: cannot be used (invalid)');
-      expect(stdout).not.toContain('not a key at all');
-    });
-
-    it('cannot be compared when the installation has stored no key yet', async () => {
-      await database.db.update(installation).set({ serverPublicKey: null });
-
-      expect(await keyFile()).toEqual({
-        storedFingerprint: null,
-        keyFile: 'not-stored',
-        keyFileProblem: null,
-      });
-    });
+    // The two sealed with the test key open with it as the previous key; the one
+    // sealed with a stranger's key and the one that is not sealed still do not.
+    expect(
+      (JSON.parse(stdout) as { totpSecrets: unknown }).totpSecrets,
+    ).toEqual({ stored: 4, unopenable: 2 });
   });
 
   it('works on a database no server has started on: no installation, nothing counted', async () => {
@@ -319,7 +250,6 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     expect(JSON.parse(stdout)).toMatchObject({
       installationId: null,
       setup: { complete: false, completedAt: null },
-      identity: { storedFingerprint: null },
       organisations: 0,
     });
     const [event] = await auditEventsOf(database, 'admin.command-run');
@@ -332,7 +262,6 @@ describe.each(testTargets)(
   (target) => {
     let database: Database;
     let cleanup: () => Promise<void>;
-    let keyDirectory: TestKeyDirectory;
     let partial: { folder: string; root: string };
 
     beforeEach(async () => {
@@ -340,17 +269,15 @@ describe.each(testTargets)(
       // Far enough for the audit log to exist, so that "nothing was written" can be looked at.
       partial = partialMigrations(30);
       await migrate(database, partial.folder);
-      keyDirectory = createTestKeyDirectory();
     });
     afterEach(async () => {
       await cleanup();
-      keyDirectory.remove();
       rmSync(partial.root, { recursive: true, force: true });
     });
 
     it('refuses info, tells the operator to start the server, and writes nothing', async () => {
       const { code, stdout, stderr } = await runCommand(['info'], {
-        env: adminEnvironment(target.name, keyDirectory.dir),
+        env: adminEnvironment(target.name),
         database,
         now: () => T0,
       });
@@ -360,8 +287,6 @@ describe.each(testTargets)(
       expect(stderr).toMatch(/migrations? that (is|are) not applied yet/);
       expect(stderr).toContain('Start the server once');
       expect(await auditEventsOf(database, 'admin.command-run')).toEqual([]);
-      // Nothing was made in the key directory either.
-      expect(readdirSync(keyDirectory.dir)).toEqual([]);
     });
   },
 );

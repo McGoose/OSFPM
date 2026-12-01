@@ -25,10 +25,7 @@ import {
   TOTP_SETTINGS,
   verifyTotp,
 } from './totp.js';
-import { useTestServerKeys } from '../keys/test-support.js';
-
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 // An invented password, free of any word of the fixture addresses.
 const PASSWORD = 'harbour-warehouse-night-shoot';
@@ -82,7 +79,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
     const userId = await seedActiveUser(database);
     const secret = await seedTotp(database, userId, {
       now: T0,
-      dataKeys: serverKeys().dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     return { userId, secret };
   }
@@ -94,7 +91,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, T0), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(true);
@@ -115,7 +112,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           (
             await verifyTotp(db(), userId, totpCodeAt(secret, at(offset)), {
               now: T0,
-              dataKeys: serverKeys().dataKeys,
+              dataKeys: TEST_DATA_KEYS,
             })
           ).ok,
           `offset ${offset / STEP} steps`,
@@ -130,7 +127,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, code, {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(true);
@@ -138,7 +135,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, code, {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -147,7 +144,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, code, {
             now: at(STEP),
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -160,7 +157,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, at(STEP)), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(true);
@@ -169,7 +166,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, T0), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -177,7 +174,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, at(-STEP)), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -186,7 +183,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, at(2 * STEP)), {
             now: at(STEP),
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(true);
@@ -198,11 +195,11 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const results = await Promise.all([
         verifyTotp(db(), userId, code, {
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
         verifyTotp(db(), userId, code, {
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ]);
       expect(results.filter((result) => result.ok)).toHaveLength(1);
@@ -216,7 +213,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, spaced, {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(true);
@@ -240,7 +237,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           (
             await verifyTotp(db(), userId, bad, {
               now: T0,
-              dataKeys: serverKeys().dataKeys,
+              dataKeys: TEST_DATA_KEYS,
             })
           ).ok,
         ).toBe(false);
@@ -252,13 +249,13 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const userId = await seedActiveUser(database);
       const secret = await seedTotp(database, userId, {
         confirmed: false,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         (
           await verifyTotp(db(), userId, totpCodeAt(secret, T0), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -266,7 +263,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), newId(), totpCodeAt(secret, T0), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -279,7 +276,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), second.userId, totpCodeAt(first.secret, T0), {
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -291,7 +288,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const userId = await seedActiveUser(database);
       const result = await enrolTotp(db(), userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(result.ok).toBe(true);
       if (!result.ok) return;
@@ -322,7 +319,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const userId = await seedActiveUser(database);
       const result = await enrolTotp(db(), userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const [event] = await eventsAbout(userId, AUTH_AUDIT.totpEnrolled);
       expect(event).toMatchObject({
@@ -341,11 +338,11 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const userId = await seedActiveUser(database);
       const first = await enrolTotp(db(), userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const second = await enrolTotp(db(), userId, {
         now: at(MINUTE),
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       if (!first.ok || !second.ok) throw new Error('not enrolled');
       expect(second.secret).not.toBe(first.secret);
@@ -360,7 +357,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: totpCodeAt(first.secret, at(MINUTE)),
           now: at(MINUTE),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false, reason: 'code-incorrect' });
       expect(
@@ -368,7 +365,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: totpCodeAt(second.secret, at(MINUTE)),
           now: at(MINUTE),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: true });
       const events = await eventsAbout(userId, AUTH_AUDIT.totpEnrolled);
@@ -390,7 +387,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       expect(
         await enrolTotp(db(), userId, {
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({
         ok: false,
@@ -404,7 +401,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
 
     it('refuses an unknown or a disabled user with a typed error', async () => {
       await expect(
-        enrolTotp(db(), newId(), { now: T0, dataKeys: serverKeys().dataKeys }),
+        enrolTotp(db(), newId(), { now: T0, dataKeys: TEST_DATA_KEYS }),
       ).rejects.toMatchObject({
         reason: 'user-not-found',
       });
@@ -412,7 +409,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       await setUserStatus(database, disabled, 'disabled');
       const error = await enrolTotp(db(), disabled, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(AuthStateError);
       expect(await credentialOf(disabled)).toBeUndefined();
@@ -424,7 +421,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       const userId = await seedActiveUser(database);
       const result = await enrolTotp(db(), userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       if (!result.ok) throw new Error('not enrolled');
       return { userId, secret: result.secret };
@@ -438,7 +435,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code,
           now: at(SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: true });
       const row = await credentialOf(userId);
@@ -448,7 +445,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         (
           await verifyTotp(db(), userId, code, {
             now: at(2 * SECOND),
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           })
         ).ok,
       ).toBe(false);
@@ -467,7 +464,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: totpCodeAt(secret, at(STEP)),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: true });
     });
@@ -481,7 +478,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: wrong,
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({
         ok: false,
@@ -492,7 +489,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: 'not a code',
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false, reason: 'code-incorrect' });
       expect((await credentialOf(userId))!.confirmedAt).toBeNull();
@@ -506,7 +503,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId: none,
           code: '123456',
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false, reason: 'no-pending-enrolment' });
       const { userId, secret } = await enrolled();
@@ -515,7 +512,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
           userId,
           code: totpCodeAt(secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false, reason: 'already-enrolled' });
     });
@@ -535,7 +532,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       await confirmTotp(db(), {
         ...options,
         code: '000000',
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         (await validateSession(db(), recovery.token, at(MINUTE)))!.session
@@ -545,7 +542,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
         await confirmTotp(db(), {
           ...options,
           code: totpCodeAt(secret, at(MINUTE)),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: true });
       expect(
@@ -622,7 +619,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       await seedPassword(database, userId, PASSWORD);
       await enrolTotp(db(), userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         await removeTotp(db(), { userId, password: PASSWORD, now: T0 }),
@@ -680,14 +677,14 @@ describe.each(testTargets)('TOTP on $name', (target) => {
     const userId = await seedActiveUser(database);
     const result = await enrolTotp(db(), userId, {
       now: T0,
-      dataKeys: serverKeys().dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     if (!result.ok) throw new Error('not enrolled');
     await confirmTotp(db(), {
       userId,
       code: totpCodeAt(result.secret, T0),
       now: T0,
-      dataKeys: serverKeys().dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     expect(JSON.stringify(await db().select().from(auditEvent))).not.toContain(
       result.secret,

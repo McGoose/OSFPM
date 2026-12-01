@@ -1,3 +1,4 @@
+import { TEST_DATA_KEYS } from '@osfpm/core/src/keys/test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createDatabase } from '@osfpm/core/src/db/client.js';
 import {
@@ -5,7 +6,7 @@ import {
   type InUseMarker,
 } from '@osfpm/core/src/db/in-use.js';
 import { buildApp } from './app.js';
-import { TEST_KEYS_DIR, TEST_PUBLIC_ORIGIN } from './test-support.js';
+import { TEST_PUBLIC_ORIGIN } from './test-support.js';
 import {
   runStartup,
   StartupAbortedError,
@@ -23,6 +24,7 @@ function makeApp() {
   const lines: string[] = [];
   const database = createDatabase({ driver: 'pglite' });
   const app = buildApp({
+    dataKeys: TEST_DATA_KEYS,
     db: database,
     publicOrigin: TEST_PUBLIC_ORIGIN,
     logger: {
@@ -58,7 +60,7 @@ describe('start-up and the in-use marker', () => {
 
       await runStartup(
         app,
-        { autoMigrate: true, keysDir: TEST_KEYS_DIR, inUse },
+        { autoMigrate: true, inUse },
         {
           migrate: () => {
             order.push('migrate');
@@ -94,7 +96,7 @@ describe('start-up and the in-use marker', () => {
 
       await runStartup(
         app,
-        { autoMigrate: true, keysDir: TEST_KEYS_DIR, inUse },
+        { autoMigrate: true, inUse },
         { migrate, syncPermissions: nothing },
         {
           retry: {
@@ -146,7 +148,7 @@ describe('start-up and the in-use marker', () => {
 
       const started = runStartup(
         app,
-        { autoMigrate: true, keysDir: TEST_KEYS_DIR, inUse },
+        { autoMigrate: true, inUse },
         { migrate: () => Promise.resolve(), syncPermissions: nothing },
         {
           signal: stop.signal,
@@ -177,7 +179,7 @@ describe('start-up and the in-use marker', () => {
       await expect(
         runStartup(
           app,
-          { autoMigrate: true, keysDir: TEST_KEYS_DIR, inUse },
+          { autoMigrate: true, inUse },
           { migrate: () => Promise.resolve(), syncPermissions: nothing },
         ),
       ).rejects.toThrow('not about the marker');

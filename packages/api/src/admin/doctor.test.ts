@@ -1,7 +1,7 @@
-import { chmodSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { bindServerKeys } from '@osfpm/core/src/auth/server-key-binding.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   markSetupComplete,
   seedActiveUser,
@@ -17,12 +17,10 @@ import {
   testTargets,
 } from '@osfpm/core/src/db/test-support.js';
 import {
-  loadServerKeys,
-  SERVER_KEY_FILES,
-} from '@osfpm/core/src/keys/server-keys.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
+  TEST_DATA_KEYS,
+  TEST_SECRET_KEY_BASE64,
+  testDataKeys,
+  testSecretKey,
 } from '@osfpm/core/src/keys/test-support.js';
 import {
   clockCheck,
@@ -55,42 +53,38 @@ function statusesOf(report: DoctorReport): Record<string, CheckStatus> {
 describe.each(testTargets)('the admin command doctor on $name', (target) => {
   let database: Database;
   let cleanup: () => Promise<void>;
-  let keyDirectory: TestKeyDirectory;
-  let otherKeyDirectory: TestKeyDirectory;
-  let bound: Awaited<ReturnType<typeof bindServerKeys>>;
   let installationId: string;
 
   beforeEach(async () => {
     ({ database, cleanup } = await createMigratedDatabase(target));
-    keyDirectory = createTestKeyDirectory();
-    otherKeyDirectory = createTestKeyDirectory();
     installationId = await seedInstallation(database);
-    bound = await bindServerKeys(database.db, {
-      keysDir: keyDirectory.dir,
-      now: T0,
-    });
     await markSetupComplete(database, T0);
   });
   afterEach(async () => {
     await cleanup();
-    keyDirectory.remove();
-    otherKeyDirectory.remove();
   });
 
-  /** Runs `doctor` with plenty of disk, as `--json`, unless `argv` says otherwise. */
+  /**
+   * Runs `doctor` with plenty of disk, as `--json`, unless `argv` says otherwise.
+   * `environment` adds to the settings: another secret key, a previous one.
+   */
   const run = (
     argv: string[] = ['doctor', '--json'],
     context: { now?: () => Date; freeSpace?: () => number | null } = {},
+    environment: Record<string, string> = {},
   ) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name, keyDirectory.dir),
+      env: adminEnvironment(target.name, environment),
       database,
       freeSpace: () => 50,
       ...context,
     });
-  const report = async (context?: Parameters<typeof run>[1]) =>
+  const report = async (
+    context?: Parameters<typeof run>[1],
+    environment?: Record<string, string>,
+  ) =>
     JSON.parse(
-      (await run(['doctor', '--json'], context)).stdout,
+      (await run(['doctor', '--json'], context, environment)).stdout,
     ) as DoctorReport;
 
   it('finds a healthy installation ok in every check, prints a line for each, and exits 0', async () => {
@@ -106,7 +100,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       ).toHaveLength(1);
     }
     expect(lines).toContain('Audit: one admin.command-run event was written.');
-    expect(lines.at(-1)).toBe('11 ok, 0 warn, 0 fail, 0 skipped');
+    expect(lines.at(-1)).toBe('8 ok, 0 warn, 0 fail, 0 skipped');
   });
 
   it('prints the same as JSON with --json, in a shape that does not change', async () => {
@@ -127,7 +121,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       expect(check.reason.length).toBeGreaterThan(0);
       expect(check.reason).not.toContain('\n');
     }
-    expect(result.summary).toEqual({ ok: 11, warn: 0, fail: 0, skipped: 0 });
+    expect(result.summary).toEqual({ ok: 8, warn: 0, fail: 0, skipped: 0 });
     expect(result.audit).toEqual({ recorded: true, reason: null });
   });
 
@@ -145,7 +139,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       details: {
         command: 'doctor',
         outcome: 'completed',
-        ok: 11,
+        ok: 8,
         warn: 0,
         fail: 0,
         skipped: 0,
@@ -160,20 +154,41 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
 
     await database.db.delete(installation);
     const result = await report();
-    expect(statusesOf(result)).toMatchObject({
-      setup: 'warn',
-      // Nothing is stored to compare the identity file with.
-      identity: 'warn',
-    });
+    expect(statusesOf(result)).toMatchObject({ setup: 'warn' });
     expect(
       result.checks.find((check) => check.id === 'setup')?.reason,
     ).toContain('no installation yet');
   });
 
-  it('warns with the count when a sealed secret cannot be opened, and exits 0', async () => {
-    const stranger = loadServerKeys(otherKeyDirectory.dir).dataKeys;
+  it('is one check about the secret key, with the title the maintainer named, and no check about key files or an identity', () => {
+    expect(DOCTOR_CHECKS.map((check) => check.id)).toEqual([
+      'config',
+      'database',
+      'migrations',
+      'setup',
+      'secrets',
+      'public-url',
+      'clock',
+      'disk',
+    ]);
+    expect(DOCTOR_CHECKS.find((check) => check.id === 'secrets')?.title).toBe(
+      'the secret key opens every stored authenticator secret',
+    );
+  });
+
+  it('is ok with no authenticator secret at all', async () => {
+    const result = await report();
+
+    expect(statusesOf(result).secrets).toBe('ok');
+    expect(
+      result.checks.find((check) => check.id === 'secrets')?.reason,
+    ).toContain('0 stored, all open');
+  });
+
+  it('warns with the count when a secret cannot be opened, names the usual cause, and exits 0', async () => {
+    const stranger = testDataKeys({ current: testSecretKey('stranger') });
     await seedTotp(database, await seedActiveUser(database), {
-      dataKeys: bound.keys.dataKeys,
+      dataKeys: TEST_DATA_KEYS,
       now: T0,
     });
     await seedTotp(database, await seedActiveUser(database), {
@@ -183,78 +198,85 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
 
     const result = await report();
 
+    // A warning, never a failure: the server starts with such a secret.
+    expect(statusesOf(result).secrets).toBe('warn');
+    const reason = result.checks.find(
+      (check) => check.id === 'secrets',
+    )!.reason;
+    expect(reason).toContain(
+      '1 of 2 stored authenticator secrets cannot be opened with the secret key',
+    );
+    expect(reason).toContain('OSFPM_SECRET_KEY');
+    expect(result.summary.fail).toBe(0);
+    expect((await run(['doctor'])).code).toBe(0);
+  });
+
+  it('counts a value that is not in the sealed form with the ones that cannot be opened', async () => {
+    await seedTotp(database, await seedActiveUser(database), {
+      dataKeys: TEST_DATA_KEYS,
+      now: T0,
+      plain: true,
+    });
+
+    const result = await report();
+
     expect(statusesOf(result).secrets).toBe('warn');
     expect(
       result.checks.find((check) => check.id === 'secrets')?.reason,
-    ).toContain('1 of 2 sealed secrets cannot be opened');
-    expect((await run(['doctor'])).code).toBe(0);
+    ).toContain('1 of 1 stored authenticator secret cannot be opened');
   });
 
-  it('fails, and exits 1, when sealed secrets exist and the data keys are gone', async () => {
+  it('is ok for a secret that the previous key sealed while the previous key is set, and warns when it is not', async () => {
+    const before = testDataKeys({ current: testSecretKey('before') });
     await seedTotp(database, await seedActiveUser(database), {
-      dataKeys: bound.keys.dataKeys,
+      dataKeys: before,
       now: T0,
     });
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-      recursive: true,
-    });
+    const after = {
+      OSFPM_SECRET_KEY: testSecretKey('after').toString('base64'),
+    };
 
-    const { code, stdout } = await run(['doctor']);
-    const result = await report();
-
-    expect(code).toBe(1);
-    expect(statusesOf(result)).toMatchObject({
-      'data-keys': 'fail',
-      secrets: 'warn',
+    const withPrevious = await report(undefined, {
+      ...after,
+      OSFPM_SECRET_KEY_PREVIOUS: testSecretKey('before').toString('base64'),
     });
-    expect(stdout).toContain('accept-data-key-loss');
+    expect(statusesOf(withPrevious).secrets).toBe('ok');
+
+    const without = await report(undefined, after);
+    expect(statusesOf(without).secrets).toBe('warn');
   });
 
-  it('does not mind missing data keys while no secret is sealed: the server makes them', async () => {
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-      recursive: true,
-    });
+  it('fails the one check of the settings, and skips the rest, when the secret key is missing or wrong, and never shows what was typed', async () => {
+    const typed = 'this-is-not-a-key-but-it-is-a-VALUE-9f2c';
+    const withoutKey = (extra: Record<string, string>) => {
+      const env: Record<string, string> = adminEnvironment(target.name, extra);
+      // Only the form under test: both forms together is its own refusal.
+      if ('OSFPM_SECRET_KEY_FILE' in extra) delete env.OSFPM_SECRET_KEY;
+      return env;
+    };
+    for (const env of [
+      withoutKey({ OSFPM_SECRET_KEY: typed }),
+      withoutKey({ OSFPM_SECRET_KEY_FILE: typed }),
+      // Neither form: the key is missing.
+      Object.fromEntries(
+        Object.entries(adminEnvironment(target.name)).filter(
+          ([name]) => name !== 'OSFPM_SECRET_KEY',
+        ),
+      ),
+    ]) {
+      const { code, stdout, stderr } = await runCommand(['doctor', '--json'], {
+        env,
+        database,
+        freeSpace: () => 50,
+      });
+      const result = JSON.parse(stdout) as DoctorReport;
 
-    const result = await report();
-
-    expect(statusesOf(result)['data-keys']).toBe('ok');
-    expect((await run(['doctor'])).code).toBe(0);
-  });
-
-  it('fails when the identity file is missing, when it is another key, and when it cannot be used', async () => {
-    const identityFile = join(keyDirectory.dir, SERVER_KEY_FILES.identity);
-
-    rmSync(identityFile);
-    expect(statusesOf(await report()).identity).toBe('fail');
-    expect((await run(['doctor'])).code).toBe(1);
-
-    // Another installation's key, which the stored one does not match.
-    const other = loadServerKeys(otherKeyDirectory.dir);
-    copyFileSync(
-      join(otherKeyDirectory.dir, SERVER_KEY_FILES.identity),
-      identityFile,
-    );
-    const mismatch = await report();
-    expect(statusesOf(mismatch).identity).toBe('fail');
-    expect(JSON.stringify(mismatch)).not.toContain(other.identity.fingerprint);
-    expect(JSON.stringify(mismatch)).not.toContain(other.identity.publicKey);
-
-    rmSync(identityFile);
-    writeFileSync(identityFile, 'not a key', { mode: 0o600 });
-    const invalid = await report();
-    expect(statusesOf(invalid).identity).toBe('fail');
-    expect(
-      invalid.checks.find((check) => check.id === 'identity')?.reason,
-    ).toContain('(invalid)');
-  });
-
-  it('fails when the key directory is gone and this installation needs its keys, and only warns when it does not', async () => {
-    rmSync(keyDirectory.dir, { recursive: true });
-    expect(statusesOf(await report())['key-directory']).toBe('fail');
-
-    // Nothing stored and nothing sealed: the server makes the directory at its first start.
-    await database.db.update(installation).set({ serverPublicKey: null });
-    expect(statusesOf(await report())['key-directory']).toBe('warn');
+      expect(code).toBe(1);
+      expect(statusesOf(result).config).toBe('fail');
+      expect(result.checks[0]!.reason).toContain('OSFPM_SECRET_KEY');
+      expect(statusesOf(result).secrets).toBe('skipped');
+      expect(stdout + stderr).not.toContain(typed);
+    }
   });
 
   it('warns when the local clock is more than one authenticator code period from the database, and not otherwise', async () => {
@@ -279,22 +301,36 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
     expect(close.summary.warn).toBe(0);
   });
 
-  it('warns about a disk that is nearly full, and still exits 0', async () => {
-    const result = await report({ freeSpace: () => MIN_FREE_DISK_PERCENT - 1 });
+  it.skipIf(target.name !== 'pglite')(
+    'warns about a data directory on a disk that is nearly full, and still exits 0',
+    async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'osfpm-doctor-disk-'));
+      try {
+        const { code, stdout } = await runCommand(['doctor', '--json'], {
+          env: adminEnvironment('pglite', { OSFPM_DATA_DIR: dataDir }),
+          database,
+          freeSpace: () => MIN_FREE_DISK_PERCENT - 1,
+        });
+        const result = JSON.parse(stdout) as DoctorReport;
 
-    expect(statusesOf(result).disk).toBe('warn');
-    expect(
-      result.checks.find((check) => check.id === 'disk')?.reason,
-    ).toContain('key directory');
-    expect(result.summary.fail).toBe(0);
-  });
+        expect(statusesOf(result).disk).toBe('warn');
+        expect(
+          result.checks.find((check) => check.id === 'disk')?.reason,
+        ).toContain('data directory');
+        expect(result.summary.fail).toBe(0);
+        expect(code).toBe(0);
+      } finally {
+        rmSync(dataDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('puts what it cannot check after a failure as skipped, with the reason, and says no event was written for pending migrations', async () => {
     const partial = partialMigrations(30);
     const migrating = await createMigratedDatabaseWith(target, partial.folder);
     try {
       const { code, stdout } = await runCommand(['doctor', '--json'], {
-        env: adminEnvironment(target.name, keyDirectory.dir),
+        env: adminEnvironment(target.name),
         database: migrating.database,
         freeSpace: () => 50,
       });
@@ -306,8 +342,6 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
         database: 'ok',
         migrations: 'fail',
         setup: 'skipped',
-        identity: 'skipped',
-        'data-keys': 'skipped',
         secrets: 'skipped',
         'public-url': 'ok',
       });
@@ -327,7 +361,11 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
 
   it('prints no key, key id, secret, address or database URL in any of its answers, or in its audit event', async () => {
     const secret = await seedTotp(database, await seedActiveUser(database), {
-      dataKeys: bound.keys.dataKeys,
+      dataKeys: TEST_DATA_KEYS,
+      now: T0,
+    });
+    await seedTotp(database, await seedActiveUser(database), {
+      dataKeys: testDataKeys({ current: testSecretKey('stranger') }),
       now: T0,
     });
     const outputs = [
@@ -335,40 +373,19 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       await run(['doctor', '--json']),
       await run(['doctor', '--help']),
     ];
-    rmSync(join(keyDirectory.dir, SERVER_KEY_FILES.dataKeysDirectory), {
-      recursive: true,
-    });
-    outputs.push(await run(['doctor']));
     const everything = [
       ...outputs.map((output) => output.stdout + output.stderr),
       JSON.stringify(await auditEventsOf(database, 'admin.command-run')),
     ].join('\n');
 
     expect(everything).not.toContain(secret);
-    expect(everything).not.toContain(bound.keys.dataKeys.currentKeyId);
-    expect(everything).not.toContain(bound.keys.identity.publicKey);
+    expect(everything).not.toContain(TEST_SECRET_KEY_BASE64);
+    expect(everything).not.toContain(TEST_DATA_KEYS.currentKeyId);
     expect(everything).not.toContain('PRIVATE KEY');
     for (const part of DATABASE_URL_PARTS) {
       expect(everything).not.toContain(part);
     }
   });
-
-  describe.skipIf(process.platform === 'win32')(
-    'on a system with file modes',
-    () => {
-      it('fails when a key file can be read by other users, and counts them', async () => {
-        chmodSync(join(keyDirectory.dir, SERVER_KEY_FILES.identity), 0o644);
-
-        const result = await report();
-
-        expect(statusesOf(result)['key-directory']).toBe('fail');
-        expect(
-          result.checks.find((check) => check.id === 'key-directory')?.reason,
-        ).toContain('1 key file is readable by other users');
-        expect((await run(['doctor'])).code).toBe(1);
-      });
-    },
-  );
 });
 
 /** A database on `target` with the migrations of `folder` applied, and nothing else. */
@@ -382,9 +399,6 @@ async function createMigratedDatabaseWith(
 }
 
 describe('the admin command doctor without a working database', () => {
-  const keys = createTestKeyDirectory();
-  afterAll(() => keys.remove());
-
   it('reports an unreachable database as a failed check, skips what needs it, writes no event, and never repeats the address or the password', async () => {
     const refused = Object.assign(
       new Error(`connect ECONNREFUSED 10.1.2.3:5432 ${FAKE_DATABASE_URL}`),
@@ -397,7 +411,7 @@ describe('the admin command doctor without a working database', () => {
     } as unknown as Database;
 
     const { code, stdout, stderr } = await runCommand(['doctor', '--json'], {
-      env: adminEnvironment('postgres', keys.dir),
+      env: adminEnvironment('postgres'),
       database: unreachable,
       freeSpace: () => 50,
     });
@@ -409,8 +423,6 @@ describe('the admin command doctor without a working database', () => {
       database: 'fail',
       migrations: 'skipped',
       setup: 'skipped',
-      identity: 'skipped',
-      'data-keys': 'skipped',
       secrets: 'skipped',
       clock: 'skipped',
     });
@@ -427,7 +439,7 @@ describe('the admin command doctor without a working database', () => {
     }
     // The text form says the same, in words.
     const text = await runCommand(['doctor'], {
-      env: adminEnvironment('postgres', keys.dir),
+      env: adminEnvironment('postgres'),
       database: unreachable,
       freeSpace: () => 50,
     });
@@ -440,18 +452,19 @@ describe('the admin command doctor without a working database', () => {
     const { code, stdout } = await runCommand(['doctor', '--json'], {
       env: {
         DATABASE_URL: FAKE_DATABASE_URL,
-        OSFPM_KEYS_DIR: keys.dir,
+        OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
         OSFPM_PUBLIC_URL: 'http://not-allowed.example.org',
       },
     });
 
     const result = JSON.parse(stdout) as DoctorReport;
     expect(code).toBe(1);
-    expect(result.summary).toEqual({ ok: 0, warn: 0, fail: 1, skipped: 10 });
+    expect(result.summary).toEqual({ ok: 0, warn: 0, fail: 1, skipped: 7 });
     expect(statusesOf(result).config).toBe('fail');
     const reason = result.checks[0]!.reason;
     expect(reason).toContain('OSFPM_PUBLIC_URL');
     expect(stdout).not.toContain('not-allowed.example.org');
+    expect(stdout).not.toContain(TEST_SECRET_KEY_BASE64);
     expect(result.audit.reason).toContain('settings are not valid');
   });
 });
@@ -492,7 +505,7 @@ describe('the checks that need no database', () => {
   describe('diskCheck', () => {
     const folders = [
       { name: 'data directory', path: '/data' },
-      { name: 'key directory', path: '/keys' },
+      { name: 'backup directory', path: '/backups' },
     ];
 
     it('is ok when every folder has at least the minimum free, and names each one', () => {
@@ -500,18 +513,25 @@ describe('the checks that need no database', () => {
 
       expect(found.status).toBe('ok');
       expect(found.reason).toContain('data directory: 10 % free');
-      expect(found.reason).toContain('key directory: 10 % free');
+      expect(found.reason).toContain('backup directory: 10 % free');
     });
 
     it('warns when one has less, with a decimal where it matters, and when one cannot be read', () => {
-      const low = diskCheck(folders, (path) => (path === '/keys' ? 4.25 : 60));
+      const low = diskCheck(folders, (path) =>
+        path === '/backups' ? 4.25 : 60,
+      );
       expect(low.status).toBe('warn');
-      expect(low.reason).toContain('key directory: 4.3 % free');
+      expect(low.reason).toContain('backup directory: 4.3 % free');
       expect(low.reason).toContain('data directory: 60 % free');
 
       const unread = diskCheck(folders, () => null);
       expect(unread.status).toBe('warn');
       expect(unread.reason).toContain('could not be read');
+    });
+
+    it('has nothing to check, and is ok, when the server keeps no local folder', () => {
+      expect(diskCheck([]).status).toBe('ok');
+      expect(diskCheck([]).reason.length).toBeGreaterThan(0);
     });
 
     it('reads the real disk when it is not told how, and answers a percentage it can print', () => {

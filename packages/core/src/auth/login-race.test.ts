@@ -21,10 +21,7 @@ import {
   totpCodeAt,
 } from './test-support.js';
 import { LOGIN_THROTTLE, recordLoginFailure } from './throttle.js';
-import { useTestServerKeys } from '../keys/test-support.js';
-
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 /** The PostgreSQL target, when `DATABASE_URL` names a server. PGlite has one connection, so it cannot run this. */
 const postgres = testTargets.find((target) => target.name === 'postgres');
@@ -118,7 +115,7 @@ describe.skipIf(postgres === undefined)(
       const userId = await seedActiveUser(database);
       const secret = await seedTotp(database, userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const { challenge } = await createLoginChallenge(db(), userId, {
         kind: 'totp',
@@ -131,14 +128,14 @@ describe.skipIf(postgres === undefined)(
             challenge,
             code: totpCodeAt(secret, T0),
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           }),
         (tx) =>
           consumeLoginChallenge(tx, {
             challenge,
             code: totpCodeAt(secret, at(STEP)),
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           }),
       );
       expect(outcomes).toMatchObject([

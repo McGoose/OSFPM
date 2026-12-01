@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdminCommand } from '@osfpm/core/src/auth/admin-report.js';
-import { ServerKeysError } from '@osfpm/core/src/keys/errors.js';
 import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import {
   DatabaseInUseError,
@@ -102,14 +101,14 @@ function isFolder(dataDir: string): boolean {
 
 /**
  * How a command uses the database, as the role it marks the database in use with
- * (decisions D-64 and D-81). The key commands (`rotate-data-key`,
- * `accept-data-key-loss`, `new-identity`) change what a running server keeps in
- * memory, so they are `offline-command` and need every server stopped. The three
- * that only write rows a running server writes too, under the same locks
- * (`emergency-access`, `revoke-sessions`, `run-cleanups`), are `online-command`;
- * `info` and `doctor` only read, so they are `read-only-command`. Those two roles take
- * no lock on PostgreSQL, so they run beside servers. On PGlite every role takes the
- * lock file, because two processes never open one data directory.
+ * (decisions D-64 and D-81). The three that only write rows a running server writes
+ * too, under the same locks (`emergency-access`, `revoke-sessions`, `run-cleanups`),
+ * are `online-command`; `info` and `doctor` only read, so they are
+ * `read-only-command`. Those two roles take no lock on PostgreSQL, so they run beside
+ * servers. On PGlite every role takes the lock file, because two processes never open
+ * one data directory. No command is an `offline-command` since SIMPLIFY-1a took the key
+ * commands away; the role stays for a future command that needs every server stopped
+ * (a restore), by the maintainer's decision.
  *
  * `openAdminSession` asks here for the command it is given, so no caller chooses a
  * role. The switch has no default, so a command added to `ADMIN_COMMANDS` does not
@@ -117,10 +116,6 @@ function isFolder(dataDir: string): boolean {
  */
 export function roleOf(command: AdminCommand): InUseRole {
   switch (command) {
-    case 'rotate-data-key':
-    case 'accept-data-key-loss':
-    case 'new-identity':
-      return 'offline-command';
     case 'emergency-access':
     case 'revoke-sessions':
     case 'run-cleanups':
@@ -222,7 +217,7 @@ export function failureDetail(error: unknown): string {
 
 /**
  * What to tell the operator about a failure, on one line or a few. A refusal, an
- * in-use error, a key refusal and an invalid configuration carry fixed text written
+ * in-use error and an invalid configuration carry fixed text written
  * for the operator (the configuration's names the variables and the rules, never a
  * value), and that is printed. Anything else is the error's class name and its short
  * system code and nothing else (`failureDetail`).
@@ -231,7 +226,6 @@ export function describeFailure(error: unknown): string {
   if (
     error instanceof AdminRefusal ||
     error instanceof DatabaseInUseError ||
-    error instanceof ServerKeysError ||
     error instanceof ConfigError
   ) {
     return error.message;

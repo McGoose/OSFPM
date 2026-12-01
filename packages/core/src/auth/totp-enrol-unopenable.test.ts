@@ -4,11 +4,7 @@ import type { Database } from '../db/client.js';
 import { auditEvent, totpCredential } from '../db/schema/index.js';
 import { createMigratedDatabase, testTargets } from '../db/test-support.js';
 import type { DataKeyRing } from '../keys/data-keys.js';
-import { loadServerKeys } from '../keys/server-keys.js';
-import {
-  createTestKeyDirectory,
-  type TestKeyDirectory,
-} from '../keys/test-support.js';
+import { testDataKeys, testSecretKey } from '../keys/test-support.js';
 import { AUTH_AUDIT } from './shared.js';
 import {
   seedActiveUser,
@@ -25,8 +21,8 @@ const SECOND = 1000;
 const at = (ms: number) => new Date(T0.getTime() + ms);
 
 /**
- * A person whose confirmed authenticator secret the server cannot open (the data
- * keys were lost, or a value was changed or copied) can set it up again once they
+ * A person whose confirmed authenticator secret the server cannot open (the secret
+ * key is a different one, or a value was changed or copied) can set it up again once they
  * hold a session, without removing it first with a password they may not have. A
  * secret the server can open still blocks, as before (P-09a1, decision D-78).
  */
@@ -35,23 +31,18 @@ describe.each(testTargets)(
   (target) => {
     let database: Database;
     let cleanup: () => Promise<void>;
-    let scratch: TestKeyDirectory;
-    let elsewhere: TestKeyDirectory;
     let dataKeys: DataKeyRing;
     let stranger: DataKeyRing;
 
     beforeEach(async () => {
       ({ database, cleanup } = await createMigratedDatabase(target));
       await seedInstallation(database);
-      scratch = createTestKeyDirectory();
-      elsewhere = createTestKeyDirectory();
-      dataKeys = loadServerKeys(scratch.dir).dataKeys;
-      stranger = loadServerKeys(elsewhere.dir).dataKeys;
+      dataKeys = testDataKeys();
+      // Another secret key: what it sealed does not open with `dataKeys`.
+      stranger = testDataKeys({ current: testSecretKey('stranger') });
     });
     afterEach(async () => {
       await cleanup();
-      scratch.remove();
-      elsewhere.remove();
     });
 
     const db = () => database.db;

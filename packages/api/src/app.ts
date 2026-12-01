@@ -11,7 +11,7 @@ import type { Database } from '@osfpm/core/src/db/client.js';
 import { newId } from '@osfpm/core/src/db/ids.js';
 import { API_PREFIX } from './api-version.js';
 import { relyingPartyFor } from '@osfpm/core/src/auth/passkeys.js';
-import type { ServerKeys } from '@osfpm/core/src/keys/server-keys.js';
+import type { DataKeyRing } from '@osfpm/core/src/keys/data-keys.js';
 import { memberResetRoutes } from './access-reset/member-routes.js';
 import { publicAccessResetRoutes } from './access-reset/public-routes.js';
 import { apiTokenRoutes } from './api-tokens/routes.js';
@@ -33,7 +33,6 @@ import {
 import { organisationInviteRoutes } from './invites/organisation-routes.js';
 import { publicInviteRoutes } from './invites/public-routes.js';
 import { PACKAGE_VERSION } from './package-info.js';
-import { createServerKeyStore, type ServerKeyStore } from './server-keys.js';
 import { preferencesRoutes } from './preferences/routes.js';
 import { registerSetupGate } from './setup/gate.js';
 import { setupRoutes } from './setup/routes.js';
@@ -42,7 +41,6 @@ import { authRoutes } from './routes/auth.js';
 import { healthRoutes } from './routes/health.js';
 import { metaRoutes } from './routes/meta.js';
 import { openapiRoutes } from './routes/openapi.js';
-import { serverKeyRoutes } from './routes/server-key.js';
 
 /**
  * Whether start-up has finished. A new app is not ready; `runStartup` marks it
@@ -75,10 +73,11 @@ declare module 'fastify' {
     /** Whether start-up has finished (see `Readiness`). */
     readiness: Readiness;
     /**
-     * The server's keys, set by start-up once it has loaded them (see
-     * `ServerKeyStore`). Routes pass the part a service needs to it.
+     * The server's secret key as a ring (`BuildAppOptions.dataKeys`). Routes pass it
+     * to the services that seal or open an authenticator secret. It is never logged
+     * or returned.
      */
-    serverKeys: ServerKeyStore;
+    dataKeys: DataKeyRing;
   }
 }
 
@@ -114,10 +113,11 @@ export type BuildAppOptions = {
   /** Leave out for no logging. See `loggerOptions` for what a line holds. */
   readonly logger?: LoggerSettings;
   /**
-   * The server's keys, for an app that does not run `runStartup`. Only tests pass
-   * it: the server loads its keys at start-up, which sets them on the app.
+   * The server's secret key as a ring (the configuration's `dataKeys`), which seals
+   * and opens authenticator secrets. Always given: the server builds it from
+   * `OSFPM_SECRET_KEY` before it starts, so no request is ever answered without it.
    */
-  readonly serverKeys?: ServerKeys;
+  readonly dataKeys: DataKeyRing;
 };
 
 /**
@@ -188,7 +188,7 @@ export function buildApp(options: BuildAppOptions) {
   app.setSerializerCompiler(serializerCompiler);
   app.decorate('db', options.db);
   app.decorate('publicOrigin', options.publicOrigin);
-  app.decorate('serverKeys', createServerKeyStore(options.serverKeys));
+  app.decorate('dataKeys', options.dataKeys);
   // Not ready until `runStartup` says so. A caller that forgets gets 503s from
   // `/health/ready`, which is the safe way to be wrong.
   let ready = false;
@@ -272,8 +272,6 @@ export function buildApp(options: BuildAppOptions) {
   void app.register(healthRoutes, { prefix: API_PREFIX });
   void app.register(metaRoutes, { prefix: API_PREFIX });
   void app.register(openapiRoutes, { prefix: API_PREFIX });
-  // Outside the API prefix: a well-known address is fixed by convention.
-  void app.register(serverKeyRoutes);
   void app.register(setupRoutes, { prefix: API_PREFIX });
   void app.register(authRoutes, { prefix: `${API_PREFIX}/auth` });
   void app.register(loginRoutes, {

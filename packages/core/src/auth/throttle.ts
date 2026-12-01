@@ -54,7 +54,7 @@ export type LoginMethod = (typeof LOGIN_METHODS)[number];
  * user verification), and a signature counter that went back, which can mean
  * the key was cloned (SC-10). None of them is a guess at a secret, so none
  * counts. `totp-undecryptable` is the authenticator step finding a secret it
- * cannot open (a data key that is gone, a sealed value copied from another row):
+ * cannot open (a secret key that is not the one that sealed it, a sealed value copied from another row):
  * a fault of the server, not a guess, so it does not count either, and what the
  * caller is told is the same as for a wrong code.
  */

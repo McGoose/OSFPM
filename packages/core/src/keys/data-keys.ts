@@ -1,10 +1,15 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'node:crypto';
 import { DecryptionError } from './errors.js';
 
 /**
  * The start of every sealed value. A base32 authenticator secret is made of
- * `A-Z` and `2-7`, so it never starts with this, which is how start-up tells a
- * secret that is still plain from one that is sealed.
+ * `A-Z` and `2-7`, so it never starts with this, which tells a sealed value from
+ * a plain one.
  */
 export const ENCRYPTED_PREFIX = 'v1.';
 
@@ -13,8 +18,8 @@ export function isEncryptedValue(value: string): boolean {
   return value.startsWith(ENCRYPTED_PREFIX);
 }
 
-/** AES-256 takes a 32-byte key. */
-const KEY_BYTES = 32;
+/** AES-256 takes a 32-byte key. The secret key is exactly this long. */
+export const SECRET_KEY_BYTES = 32;
 /** GCM's recommended nonce, 96 bits, fresh for every sealing. */
 const NONCE_BYTES = 12;
 /** The full 128-bit GCM tag, appended to the ciphertext. */
@@ -23,41 +28,87 @@ const TAG_BYTES = 16;
 const MAX_SEALED_LENGTH = 4096;
 
 /**
- * The server's data keys, for encrypting a secret that has to be read back
- * (an authenticator secret: a code cannot be checked against a hash). One key
- * is current and seals everything new; every key in the ring opens what it
- * sealed, so a later rotation can add a current key while older text still
- * opens. The keys are held in private fields, so printing the ring or turning it
- * into JSON shows the id of the current key and nothing else.
+ * The label that goes into the hash a key id is made of. It keeps the id apart
+ * from every other use of a hash of the same bytes: someone who sees a key id
+ * (it is written in each sealed value) cannot use it as the hash of the key in
+ * any other place the key might be hashed, and a later change of what an id is
+ * made of changes the label, so old and new ids can never be mistaken for each
+ * other. The text is part of the sealed format: changing it changes every key id,
+ * and every sealed value stops opening.
+ */
+export const KEY_ID_LABEL = 'osfpm/secret-key-id/v1';
+
+/** How many hex characters of the hash a key id keeps: 64 bits, enough to tell two keys apart. */
+const KEY_ID_LENGTH = 16;
+
+/**
+ * The id of a key: the first 16 hex characters of SHA-256 over `KEY_ID_LABEL` and
+ * the key's bytes. It is written in the clear in every sealed value so that the
+ * right key is found; 64 bits of a hash of a 256-bit random key tell nothing about
+ * the key. The id is derived, never stored, so it cannot drift from the key it
+ * names. The label has a fixed length, so label and key cannot run into each other.
+ */
+export function keyIdOf(key: Uint8Array): string {
+  return createHash('sha256')
+    .update(KEY_ID_LABEL)
+    .update(key)
+    .digest('hex')
+    .slice(0, KEY_ID_LENGTH);
+}
+
+/**
+ * The server's secret key, for encrypting a secret that has to be read back (an
+ * authenticator secret: a code cannot be checked against a hash). It holds the
+ * current key, which seals everything new, and, while the operator rotates, the
+ * previous key: either opens what it sealed. The keys are held in private fields,
+ * so printing the ring or turning it into JSON shows the id of the current key and
+ * nothing else.
  *
- * Built by `loadServerKeys` from the key files (`server-keys.ts`) and passed to
- * the services that need it; nothing reads a global. A value is sealed with
- * AES-256-GCM, from the built-in `node:crypto`, as
- * `v1.<key id>.<nonce>.<ciphertext and tag>` with base64url parts. The
- * additional authenticated data ties the text to its row, so text copied to
- * another row does not open (spec, section Cryptography and keys).
+ * Built once from the configuration (`OSFPM_SECRET_KEY` and `OSFPM_SECRET_KEY_PREVIOUS`,
+ * read by the API's `loadConfig`) and passed to the services that need it; nothing
+ * reads a global. A value is sealed with AES-256-GCM, from the built-in
+ * `node:crypto`, as `v1.<key id>.<nonce>.<ciphertext and tag>` with base64url
+ * parts. The additional authenticated data ties the text to its row, so text copied
+ * to another row does not open (spec, section Cryptography and keys).
  */
 export class DataKeyRing {
   readonly #keys: ReadonlyMap<string, Buffer>;
-  /** The id of the key that seals new values. */
+  /** The id of the key that seals new values (`keyIdOf`). */
   readonly currentKeyId: string;
 
   /**
-   * @throws Error when a key is not 32 bytes or the current key is not in `keys`.
-   * A programming error: `loadServerKeys` checks the files before it builds one.
+   * @param keys.current The key that seals new values: 32 bytes.
+   * @param keys.previous The key that sealed values before a rotation: 32 bytes, and
+   * not the same key as `current`. It only opens.
+   * @throws Error when a key is not 32 bytes or the two keys are the same. A
+   * programming error: the API's `loadConfig` checks both before it builds a ring.
    */
-  constructor(keys: ReadonlyMap<string, Buffer>, currentKeyId: string) {
-    for (const key of keys.values()) {
-      if (key.length !== KEY_BYTES) {
-        throw new Error('A data key must be 32 bytes');
+  constructor(keys: {
+    readonly current: Uint8Array;
+    readonly previous?: Uint8Array;
+  }) {
+    const { current, previous } = keys;
+    if (
+      current.length !== SECRET_KEY_BYTES ||
+      (previous !== undefined && previous.length !== SECRET_KEY_BYTES)
+    ) {
+      throw new Error('A secret key must be 32 bytes');
+    }
+    this.currentKeyId = keyIdOf(current);
+    const held = new Map<string, Buffer>([
+      // Copied, so a caller that keeps its buffer cannot change the ring.
+      [this.currentKeyId, Buffer.from(current)],
+    ]);
+    if (previous !== undefined) {
+      const previousId = keyIdOf(previous);
+      if (previousId === this.currentKeyId) {
+        throw new Error(
+          'The previous secret key must differ from the current one',
+        );
       }
+      held.set(previousId, Buffer.from(previous));
     }
-    if (!keys.has(currentKeyId)) {
-      throw new Error('The current data key is not in the ring');
-    }
-    // Copied, so a caller that keeps the map cannot change the ring.
-    this.#keys = new Map(keys);
-    this.currentKeyId = currentKeyId;
+    this.#keys = held;
   }
 
   /**
@@ -83,6 +134,15 @@ export class DataKeyRing {
       nonce.toString('base64url'),
       Buffer.concat([body, tag]).toString('base64url'),
     ].join('.');
+  }
+
+  /**
+   * True when `sealed` names the current key, so it needs no re-sealing. It only
+   * reads the key id the text carries and opens nothing, so it says nothing about
+   * whether the value opens.
+   */
+  isSealedWithCurrentKey(sealed: string): boolean {
+    return sealed.split('.')[1] === this.currentKeyId;
   }
 
   /**

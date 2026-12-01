@@ -29,7 +29,7 @@ import { API_PREFIX } from '../api-version.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 import { SESSION_COOKIE } from './cookie.js';
 
@@ -212,7 +212,7 @@ describe.each(testTargets)(
         arrange: async (userId) => {
           const secret = await seedTotp(ctx.database, userId, {
             confirmed: false,
-            dataKeys: TEST_SERVER_KEYS.dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           });
           return {
             method: 'POST',
@@ -228,7 +228,7 @@ describe.each(testTargets)(
         arrange: async (userId) => {
           await seedPassword(ctx.database, userId, PASSWORD);
           await seedTotp(ctx.database, userId, {
-            dataKeys: TEST_SERVER_KEYS.dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           });
           return {
             method: 'DELETE',

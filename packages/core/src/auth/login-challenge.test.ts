@@ -22,10 +22,7 @@ import {
 import { generateToken, hashToken } from './tokens.js';
 import { LOGIN_THROTTLE } from './throttle.js';
 import { newId } from '../db/ids.js';
-import { useTestServerKeys } from '../keys/test-support.js';
-
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-const serverKeys = useTestServerKeys();
+import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
 const T0 = new Date('2026-03-02T09:00:15.000Z');
 const SECOND = 1000;
@@ -59,7 +56,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
     const userId = await seedActiveUser(database);
     const secret = await seedTotp(database, userId, {
       now: T0,
-      dataKeys: serverKeys().dataKeys,
+      dataKeys: TEST_DATA_KEYS,
     });
     const { challenge } = await createLoginChallenge(db(), userId, {
       kind: 'totp',
@@ -164,7 +161,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
       const userId = await seedActiveUser(database);
       const secret = await seedTotp(database, userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const other = await seedActiveUser(database);
       const unused = await createLoginChallenge(db(), userId, {
@@ -179,7 +176,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
         challenge: used.challenge,
         code: totpCodeAt(secret, T0),
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const live = await createLoginChallenge(db(), userId, {
         kind: 'totp',
@@ -258,7 +255,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
         challenge,
         code: totpCodeAt(secret, at(SECOND)),
         now: at(SECOND),
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(result).toMatchObject({ ok: true, user: { id: userId } });
       expect(await rowOf(challenge)).toMatchObject({
@@ -283,7 +280,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: totpCodeAt(secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toMatchObject({ ok: true });
       expect(
@@ -291,7 +288,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: totpCodeAt(secret, at(STEP)),
           now: at(STEP),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect((await lastFailure()).details).toEqual({
@@ -307,7 +304,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
       const userId = await seedActiveUser(database);
       const secret = await seedTotp(database, userId, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const token = generateToken();
       await db()
@@ -324,7 +321,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge: token,
           code: totpCodeAt(secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect(await rowOf(token)).toMatchObject({ attempts: 0, usedAt: null });
@@ -341,13 +338,13 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: totpCodeAt(secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
         consumeLoginChallenge(db(), {
           challenge,
           code: totpCodeAt(secret, at(STEP)),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ]);
       expect(results.filter((result) => result.ok)).toHaveLength(1);
@@ -362,7 +359,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: wrong,
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect((await rowOf(challenge))!.attempts).toBe(1);
@@ -377,7 +374,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: right,
           now: at(SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -391,7 +388,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: wrong,
           now: at(i * SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
       }
       expect((await rowOf(challenge))!.attempts).toBe(5);
@@ -400,7 +397,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: right,
           now: at(10 * SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       // The challenge ran out; it was not the throttle that refused.
@@ -420,7 +417,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: wrong,
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
       }
       expect(
@@ -428,7 +425,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: right,
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -441,7 +438,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: totpCodeAt(secret, late),
           now: late,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect((await lastFailure()).details).toEqual({
@@ -455,7 +452,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge: other.challenge,
           code: totpCodeAt(other.secret, justInTime),
           now: justInTime,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -474,7 +471,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
             challenge,
             code: '123456',
             now: T0,
-            dataKeys: serverKeys().dataKeys,
+            dataKeys: TEST_DATA_KEYS,
           }),
         ).toEqual({ ok: false });
       }
@@ -499,7 +496,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge: first.challenge,
           code: totpCodeAt(second.secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
     });
@@ -512,7 +509,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: totpCodeAt(secret, T0),
           now: T0,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect(await lastFailure()).toMatchObject({
@@ -536,7 +533,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge: fresh,
           code: wrong,
           now: at(i * SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         });
       }
       expect(
@@ -544,7 +541,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge,
           code: right,
           now: at(10 * SECOND),
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toEqual({ ok: false });
       expect((await lastFailure()).details).toEqual({
@@ -563,7 +560,7 @@ describe.each(testTargets)('login challenges on $name', (target) => {
           challenge: again,
           code: totpCodeAt(secret, later),
           now: later,
-          dataKeys: serverKeys().dataKeys,
+          dataKeys: TEST_DATA_KEYS,
         }),
       ).toMatchObject({ ok: true });
     });
@@ -575,13 +572,13 @@ describe.each(testTargets)('login challenges on $name', (target) => {
         challenge,
         code,
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       await consumeLoginChallenge(db(), {
         challenge,
         code: '000000',
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       expect(
         JSON.stringify(await db().select().from(auditEvent)),
@@ -614,7 +611,7 @@ describe.each(testTargets)(
       const second = await seedActiveUser(database);
       const secret = await seedTotp(database, first, {
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const make = (userId: string, now: Date) =>
         createLoginChallenge(db(), userId, { kind: 'totp', now });
@@ -627,7 +624,7 @@ describe.each(testTargets)(
         challenge: usedExpired.challenge,
         code: totpCodeAt(secret, T0),
         now: T0,
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       const live = await make(second, at(4 * MINUTE));
       const usedLive = await make(first, at(4 * MINUTE));
@@ -635,7 +632,7 @@ describe.each(testTargets)(
         challenge: usedLive.challenge,
         code: totpCodeAt(secret, at(4 * MINUTE)),
         now: at(4 * MINUTE),
-        dataKeys: serverKeys().dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       // Making a challenge for a user cleans that user's own, so the cleanup
       // starts from what is left.

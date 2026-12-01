@@ -38,9 +38,9 @@ Monorepo under `packages/`: `core`, `api`, `worker`, one package per module, `sd
 - A security table has no `organisation_id`, except one that declares `organisationScoped` in code (`invite`, `access_reset`, `api_token` and `access_grant`, and the child of `invite`, `invite_role`): the composite keys that keep an invite and its roles, a reset link and its person's membership, a token and its owner's membership and project, or a grant and its project, person and role, inside one organisation need the column. The write helper still refuses them.
 - `user`, `installation`, `user_access_profile` and `user_preferences` are install-level tables, written only by the core service declared for each in `SERVICE_WRITTEN_TABLES` (the auth service for the first two, which also does first-run setup; the sensitive service for the profile; the preferences service for the preferences), never through the write helper; their changes are audited, not change-logged.
 - The setup code and the emergency access link are the only secrets OSFPM prints; both go to stderr outside the logger.
-- Server keys live only in `OSFPM_KEYS_DIR`, never in the database, logs, errors or events. A secret encrypted at rest carries its key id and is bound to its row with additional authenticated data.
+- The secret key comes only from `OSFPM_SECRET_KEY` or `OSFPM_SECRET_KEY_FILE` (and their `_PREVIOUS` forms). It is never in the repository, the database, a file the server writes, a log, an error or an event. A secret encrypted at rest carries its key id and is bound to its row with additional authenticated data.
 - A start-up step whose action depends on what the database holds runs inside the `installation` row lock.
-- Admin commands that change keys run only while no server uses the database, and take the `installation` row first. The admin command line prints counts, ids and fingerprints. It never prints a secret, a key id, an address or a database URL; the one exception is the emergency access link, which goes to stderr.
+- An offline-command runs only while no server uses the database (the in-use marker). No command uses this role yet; it is kept for a future restore command. The admin command line prints counts and ids. It never prints a secret, a key id, an address or a database URL; the one exception is the emergency access link, which goes to stderr.
 - Admin command messages never repeat what the operator typed. A secret is printed only after the transaction that makes it has committed.
 - Test fixtures may insert rows directly to set up state. Code under test always writes through the write helper.
 - A helper that writes records needs at least one test for each kind of table it serves (organisation-level, project-level, and the project table itself).
@@ -133,7 +133,7 @@ Read-only reference at tag `prototype-final`. Port only what a prompt names.
 - Test on PostgreSQL too: `DATABASE_URL=postgres://user:pass@host:5432/postgres pnpm test`; tests create and drop their own throwaway databases.
 - No local PostgreSQL? See "Run the tests with Docker" in `README.md`.
 - Start the API (development): `OSFPM_DATA_DIR=./data pnpm --filter @osfpm/api start` for PGlite, or `DATABASE_URL=postgres://user:pass@host:5432/dbname pnpm --filter @osfpm/api start` for PostgreSQL; settings are in `packages/api/README.md`
-- Admin command line: `pnpm --dir packages/api admin <command>` (`info`, `doctor`, `rotate-data-key`, `accept-data-key-loss`, `new-identity`, `emergency-access`, `revoke-sessions`, `run-cleanups`); see "Admin command line" in `packages/api/README.md`. Use `--dir`, not `--filter`: `pnpm --filter` turns every failure into exit code 1.
+- Admin command line: `pnpm --dir packages/api admin <command>` (`info`, `doctor`, `emergency-access`, `revoke-sessions`, `run-cleanups`); see "Admin command line" in `packages/api/README.md`. Use `--dir`, not `--filter`: `pnpm --filter` turns every failure into exit code 1.
 - Test the API only: `pnpm test packages/api` (it runs on PGlite, and on PostgreSQL too when `DATABASE_URL` is set)
 - Lint: `pnpm lint`
 - Format: `pnpm format` (check only: `pnpm format:check`)

@@ -48,7 +48,7 @@ import { AUTH_RATE_LIMIT } from '../auth/rate-limit.js';
 import {
   createTestApp,
   TEST_PUBLIC_ORIGIN,
-  TEST_SERVER_KEYS,
+  TEST_DATA_KEYS,
 } from '../test-support.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -241,7 +241,7 @@ describe.each(testTargets)(
       const person = await makeTarget();
       await seedPassword(ctx.database, person.userId, OLD_PASSWORD);
       await seedTotp(ctx.database, person.userId, {
-        dataKeys: TEST_SERVER_KEYS.dataKeys,
+        dataKeys: TEST_DATA_KEYS,
       });
       await generateRecoveryCodes(db(), person.userId, { now: new Date() });
       const passkeys = [
