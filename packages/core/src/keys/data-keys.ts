@@ -106,7 +106,7 @@ export class DataKeyRing {
           'The previous secret key must differ from the current one',
         );
       }
-      void previousId;
+      held.set(previousId, Buffer.from(previous));
     }
     this.#keys = held;
   }
