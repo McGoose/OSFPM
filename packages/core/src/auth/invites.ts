@@ -38,7 +38,12 @@ import {
 import { normaliseEmail } from './login-user.js';
 import { PASSWORD_REFUSALS } from './password-policy.js';
 import { setPassword } from './password-service.js';
-import { SESSION_USER_COLUMNS, type SessionUser } from './sessions.js';
+import {
+  requireLiveSession,
+  SESSION_USER_COLUMNS,
+  type CallingSession,
+  type SessionUser,
+} from './sessions.js';
 import {
   AUTH_AUDIT,
   guardedAuth,
@@ -66,9 +71,11 @@ import { createUser, isEmailShaped } from './users.js';
  * check `members:invite` themselves; the two that take a token (`inspectInvite`,
  * `acceptInvite`) check no permission, because the token is the capability.
  *
- * Lock order. Revoking and creating take no change counter, only the invite row,
- * and no writer that holds an organisation's change counter ever waits for an
- * invite row, so they cannot form a cycle with an accept. An accept follows the
+ * Lock order. Revoking and creating take no change counter, and no writer that
+ * holds an organisation's change counter ever waits for an invite row, so they
+ * cannot form a cycle with an accept. A revoke takes only the invite row. A create
+ * made from a session takes the maker's user row `FOR KEY SHARE` and then the
+ * session `FOR SHARE`. An accept follows the
  * rule of CLAUDE.md (Data rules): the organisation's change counter first
  * (`lockOrganisationChanges`), then the invite row, then the user row, which is
  * always last and is held `FOR UPDATE` (see `runAccept`).
@@ -103,6 +110,16 @@ const UUID_SHAPE =
 export type InviteActor = {
   /** The signed-in user. The permission is checked for them, in the organisation. */
   readonly userId: string;
+};
+
+/** The person making an invite, and the session they make it from. */
+export type InviteMaker = InviteActor & {
+  /**
+   * The session the request came in on. When given, it is read again under the lock on
+   * the maker's row, so a request let in before it ended makes no invite. A caller
+   * with no session leaves it out.
+   */
+  readonly session?: CallingSession;
 };
 
 /** What `createInvite` is given. */
@@ -320,10 +337,19 @@ const viewColumns = {
  *
  * Audited as `auth.invite-created` with the invite id, the organisation, the tier,
  * the role ids, the expiry and whether an address is set, and never the address or
- * the token. Takes no change counter and locks no row, so it cannot deadlock with
+ * the token. Takes no change counter and no invite row, so it cannot deadlock with
  * an accept.
  *
+ * When `actor.session` is given, the maker's row is taken `FOR KEY SHARE` and the
+ * session read again (`requireLiveSession`) before anything is written: the use of
+ * the maker's admin reset link holds that row `FOR UPDATE` while it ends the session
+ * and revokes the invites they made, so an invite is either made first and revoked,
+ * or not made at all (SEC-01a, LINKS-1). The insert key-share-locks that row
+ * anyway, for `created_by`.
+ *
  * @throws AccessDeniedError, with no scope, without the permission.
+ * @throws AuthStateError `session-ended` when `actor.session` is no longer live,
+ * `user-not-found` for a maker deleted since the permission check.
  * @throws AuthInputError `tier`, `expiresInDays`, `email` or `roleIds` for a value
  * that is not acceptable, including a role that is not a live organisation role of
  * this organisation. It names the field and never the value.
@@ -335,7 +361,7 @@ const viewColumns = {
  */
 export async function createInvite(
   tx: Tx,
-  actor: InviteActor,
+  actor: InviteMaker,
   organisationId: string,
   input: CreateInviteInput,
   now: Date,
@@ -345,6 +371,12 @@ export async function createInvite(
     // A savepoint: a failure leaves no invite, no link and no event.
     tx.transaction(async (inner) => {
       await requireInvitePermission(inner, actor.userId, organisationId);
+      // The maker's row, then their session: a reset used for them holds the row
+      // `FOR UPDATE`, so this waits for it and then finds the session ended.
+      if (actor.session !== undefined) {
+        await lockUser(inner, actor.userId, { strength: 'key-share' });
+        await requireLiveSession(inner, actor.userId, actor.session.id, now);
+      }
       if (checked.roleIds.length > 0) {
         const roles = await inner
           .select({ id: role.id })

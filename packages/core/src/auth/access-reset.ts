@@ -35,8 +35,10 @@ import { AuthInputError, AuthStateError } from './errors.js';
 import { grantsOfMember, uncoveredPermissions } from './escalation.js';
 import { revokeInvitesMadeBy } from './invites.js';
 import {
+  requireLiveSession,
   revokeUserSessions,
   SESSION_USER_COLUMNS,
+  type CallingSession,
   type SessionUser,
 } from './sessions.js';
 import {
@@ -122,7 +124,9 @@ import { generateToken, hashToken } from './tokens.js';
  * Making a link takes the person's user row `FOR UPDATE` too: what it decides
  * depends on rows that point at the person (their memberships), and two links made
  * for one person at the same moment queue on that row instead of colliding on the
- * index. Holding it, a create reads the person's earlier links with `SKIP LOCKED` and
+ * index. Made from a session, it then takes the maker's row `FOR KEY SHARE` and the
+ * session `FOR SHARE`; the maker's row is locked after the person's, as the insert's
+ * foreign key always did. Holding the person's row, a create reads the person's earlier links with `SKIP LOCKED` and
  * never waits for one: a use holds its link row while it waits for the person's row,
  * so a create that waited for that link would deadlock with it. A link a create
  * skips is one a use or a revoke is working on at that moment. If that transaction
@@ -157,6 +161,16 @@ const UUID_SHAPE =
 export type AccessResetActor = {
   /** The signed-in user. The permission is checked for them, in the organisation. */
   readonly userId: string;
+};
+
+/** The person making a link, and the session they make it from. */
+export type AccessResetMaker = AccessResetActor & {
+  /**
+   * The session the request came in on. When given, it is read again under the lock on
+   * the maker's row, so a request let in before it ended makes no link. A caller with
+   * no session leaves it out.
+   */
+  readonly session?: CallingSession;
 };
 
 /** What `createAccessReset` is given. */
@@ -296,7 +310,12 @@ type RuleFailure =
  * and the audit event name, and in nothing else.
  */
 type Issuer =
-  | { readonly kind: 'user'; readonly userId: string }
+  | {
+      readonly kind: 'user';
+      readonly userId: string;
+      /** The session a link is being made from, read again under the maker's row. */
+      readonly session?: CallingSession;
+    }
   | { readonly kind: 'system' };
 
 /** The actor an audit event names for `who`. */
@@ -777,6 +796,15 @@ async function revokeLinksMadeBy(
  * person at the same moment queue on that row: both are made, and the later one is
  * the live one.
  *
+ * When `actor.session` is given, the maker's row is then taken `FOR KEY SHARE` and
+ * the session read again (`requireLiveSession`) before anything is written: the use
+ * of the maker's own reset link holds that row `FOR UPDATE` while it ends the session
+ * and revokes the links they made, so a link is either made first and revoked, or
+ * not made at all (SEC-01a, LINKS-1). The insert key-share-locks that row anyway,
+ * for `created_by`, after the person's row, so the order of the two is unchanged.
+ *
+ * @throws AuthStateError `session-ended` when `actor.session` is no longer live,
+ * `user-not-found` for a maker deleted since the first look.
  * @throws AccessDeniedError, with no scope, without the permission, and for a
  * person who is not a member of the organisation or is not a user: the same answer
  * for all, so ids cannot be probed.
@@ -799,7 +827,7 @@ async function revokeLinksMadeBy(
  */
 export async function createAccessReset(
   tx: Tx,
-  actor: AccessResetActor,
+  actor: AccessResetMaker,
   organisationId: string,
   userId: string,
   input: CreateAccessResetInput,
@@ -809,7 +837,11 @@ export async function createAccessReset(
   return guardedAuth('access_reset', 'insert', () =>
     makeLink(
       tx,
-      { kind: 'user', userId: actor.userId },
+      {
+        kind: 'user',
+        userId: actor.userId,
+        ...(actor.session === undefined ? {} : { session: actor.session }),
+      },
       organisationId,
       userId,
       checked,
@@ -867,6 +899,13 @@ function makeLink(
       if (error instanceof AuthStateError)
         throw refusal({ rule: 'not-active' });
       throw error;
+    }
+    // Then the maker's row and the session the link is made from: a reset used for the
+    // maker holds their row `FOR UPDATE`, so this waits for it and then finds the
+    // session ended. The insert below key-share-locks that row anyway.
+    if (issuer.kind === 'user' && issuer.session !== undefined) {
+      await lockUser(inner, issuer.userId, { strength: 'key-share' });
+      await requireLiveSession(inner, issuer.userId, issuer.session.id, now);
     }
     const failure = await judge(inner);
     if (failure !== null) throw refusal(failure);

@@ -2,15 +2,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession, revokeSession } from '@osfpm/core/src/auth/sessions.js';
 import {
   seedActiveUser,
-  seedInstallation,
+  seedMembership,
   seedPasskey,
   seedPassword,
+  seedResetScene,
   seedTotp,
   softwareAuthenticator,
   totpCodeAt,
+  type ResetScene,
 } from '@osfpm/core/src/auth/test-support.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import {
+  accessReset,
+  invite,
   loginChallenge,
   passkeyCredential,
   passwordCredential,
@@ -30,12 +34,14 @@ import {
 import { SESSION_COOKIE } from './cookie.js';
 
 /**
- * Every route that changes how a person signs in passes the session it came in on to
- * the service, which reads it again under the person's row (SEC-01a, SIGNIN-1). The
- * session is ended here after the request has been let in and its body read, as a
- * password change or an admin reset might end it while a slow body arrives, and the
- * route must then answer 401 and change nothing. This walks every route the app
- * registers under `/auth`, so a new one has to be put in one of the two lists.
+ * Every route that changes how a person signs in, or makes a new way in (an invite, a
+ * reset link), passes the session it came in on to the service, which reads it again
+ * under the person's row (SEC-01a, SIGNIN-1 and LINKS-1). The session is ended here
+ * after the request has been let in and its body read, as a password change or an
+ * admin reset might end it while a slow body arrives, and the route must then answer
+ * 401 and change nothing. This walks every route the app registers under `/auth`,
+ * and every one that makes an invite or a reset link, so a new one has to be put in
+ * one of the two lists.
  */
 
 const PASSWORD = 'harbour-warehouse-night-shoot';
@@ -63,6 +69,15 @@ type CredentialRoute = {
 
 const authUrl = (path: string) => `${API_PREFIX}/auth${path}`;
 
+/** The address of an organisation's routes. */
+const organisationsUrl = (path: string) => `${API_PREFIX}/organisations${path}`;
+
+/** The routes that make a new way in: they hand out a link. */
+const LINK_ROUTES = [
+  organisationsUrl('/:organisationId/invites'),
+  organisationsUrl('/:organisationId/members/:userId/reset-link'),
+];
+
 /** The routes under `/auth` that change nothing about how a person signs in. */
 const CHANGES_NO_CREDENTIAL = [
   // Signing out, and ending a session of one's own: they only take access away.
@@ -74,6 +89,7 @@ describe.each(testTargets)(
   'a session ended while its request is on the way, on $name',
   (target: TestTarget) => {
     let ctx: Awaited<ReturnType<typeof createTestApp>>;
+    let scene: ResetScene;
     const walked: string[] = [];
     /** When set, the session of the next request is revoked just before its handler runs. */
     let endSession = false;
@@ -82,18 +98,23 @@ describe.each(testTargets)(
     beforeAll(async () => {
       ctx = await createTestApp(target);
       await migrate(ctx.database);
-      await seedInstallation(ctx.database);
+      // The installation, an organisation and its Administrator role.
+      scene = await seedResetScene(ctx.database, new Date());
       // Added before the app is ready, so every plugin the app registers inherits them.
       ctx.app.addHook('onRoute', (route) => {
         const methods = Array.isArray(route.method)
           ? route.method
           : [route.method];
         for (const method of methods) {
-          if (
+          const underAuth =
             route.url.startsWith(`${API_PREFIX}/auth/`) &&
             route.config?.auth !== 'none' &&
-            !['GET', 'HEAD', 'OPTIONS'].includes(method)
-          ) {
+            !['GET', 'HEAD', 'OPTIONS'].includes(method);
+          const makesLink =
+            method === 'POST' &&
+            (route.url.endsWith('/invites') ||
+              route.url.endsWith('/reset-link'));
+          if (underAuth || makesLink) {
             walked.push(`${method} ${route.url}`);
           }
         }
@@ -140,8 +161,25 @@ describe.each(testTargets)(
         codes: of(await db().select().from(recoveryCode)),
         passkeys: of(await db().select().from(passkeyCredential)),
         challenges: of(await db().select().from(loginChallenge)),
+        // The links they made, which are ways in for others.
+        invites: (
+          await db()
+            .select({ id: invite.id, by: invite.createdBy })
+            .from(invite)
+        ).filter((row) => row.by === userId),
+        resets: (
+          await db()
+            .select({ id: accessReset.id, by: accessReset.createdBy })
+            .from(accessReset)
+        ).filter((row) => row.by === userId),
       };
     }
+
+    /** Makes `userId` an administrator of the organisation, who may invite and reset. */
+    const asAdministrator = (userId: string) =>
+      seedMembership(ctx.database, scene.organisationId, userId, 'admin', [
+        scene.roles.administrator,
+      ]);
 
     const routes: readonly CredentialRoute[] = [
       {
@@ -261,6 +299,42 @@ describe.each(testTargets)(
           return { method: 'DELETE', url: authUrl(`/passkeys/${id}`) };
         },
       },
+      {
+        method: 'POST',
+        url: LINK_ROUTES[0]!,
+        status: 201,
+        arrange: async (userId) => {
+          await asAdministrator(userId);
+          return {
+            method: 'POST',
+            url: organisationsUrl(`/${scene.organisationId}/invites`),
+            payload: { tier: 'member', roleIds: [] },
+          };
+        },
+      },
+      {
+        method: 'POST',
+        url: LINK_ROUTES[1]!,
+        status: 201,
+        arrange: async (userId) => {
+          await asAdministrator(userId);
+          const person = await seedActiveUser(ctx.database);
+          await seedMembership(
+            ctx.database,
+            scene.organisationId,
+            person,
+            'member',
+            [],
+          );
+          return {
+            method: 'POST',
+            url: organisationsUrl(
+              `/${scene.organisationId}/members/${person}/reset-link`,
+            ),
+            payload: {},
+          };
+        },
+      },
     ];
 
     /** A new person, signed in with a full session, set up for `route`. */
@@ -278,7 +352,7 @@ describe.each(testTargets)(
       return { userId, token, request };
     }
 
-    it('walks every signed-in route under /auth that changes something, and each is in one list', () => {
+    it('walks every signed-in route under /auth that changes something, and every one that makes a link, and each is in one list', () => {
       expect([...walked].sort()).toEqual(
         [
           ...routes.map((route) => `${route.method} ${route.url}`),

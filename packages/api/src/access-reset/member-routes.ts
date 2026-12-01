@@ -104,13 +104,15 @@ export const memberResetRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user } = requireAuthenticated(request);
+      const { user, session } = requireAuthenticated(request);
       // No body at all is the same as `{}`: every default.
       const body = request.body ?? {};
       const made = await app.db.db.transaction((tx) =>
         createAccessReset(
           tx,
-          { userId: user.id },
+          // The core reads the session again, so a request let in before it ended
+          // makes no link.
+          { userId: user.id, session: { id: session.id } },
           request.params.organisationId,
           request.params.userId,
           {
