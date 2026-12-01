@@ -513,6 +513,37 @@ describe.skipIf(postgres === undefined)(
       },
     );
 
+    // The lock order (CLAUDE.md, Data rules): the user row, then the session row. A
+    // service that locked its session first could deadlock with one that ends sessions
+    // in bulk, which holds the user row and then writes the session. A refusal alone
+    // cannot show it, because the session read would wait for that write as well.
+    it.each(cases)(
+      '$name waits for the person’s row holding no lock on its session yet',
+      async ({ prepare }) => {
+        const { userId, run, done } = await prepare(database);
+        const id = await seedSession(database, userId);
+
+        const outcomes = await interleave(
+          database.db,
+          (tx) => lockUser(tx, userId, { strength: 'update' }),
+          (tx) => run(tx, id),
+          // Fails at once if the waiting service already holds the session row.
+          () =>
+            database.db.transaction((tx) =>
+              tx
+                .select({ id: session.id })
+                .from(session)
+                .where(eq(session.id, id))
+                .for('update', { noWait: true }),
+            ),
+        );
+
+        expect(
+          outcomes[1].status === 'fulfilled' && done(outcomes[1].value),
+        ).toBe(true);
+      },
+    );
+
     it.each(raced)(
       '$name waits for the revoker, then refuses and writes nothing of its own',
       async ({ prepare }) => {

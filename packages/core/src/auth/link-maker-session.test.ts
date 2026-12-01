@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedUser } from '../access/test-fixtures.js';
 import type { Database } from '../db/client.js';
-import { accessReset, invite } from '../db/schema/index.js';
+import { accessReset, invite, session } from '../db/schema/index.js';
 import {
   createMigratedDatabase,
   interleave,
@@ -13,6 +13,7 @@ import { createAccessReset, useAccessReset } from './access-reset.js';
 import { AuthStateError } from './errors.js';
 import { createInvite } from './invites.js';
 import { revokeSession } from './sessions.js';
+import { lockUser } from './shared.js';
 import {
   everyRowAsText,
   seedMembership,
@@ -224,6 +225,29 @@ describe.skipIf(postgres === undefined)(
           invites: [],
           links: [],
         });
+      });
+
+      // The maker's row, then the session row (CLAUDE.md, Data rules: lock order).
+      it('waits for the maker’s row holding no lock on their session yet', async () => {
+        const makerId = await administrator(database, scene);
+        const make = await prepare(database, scene, makerId);
+        const id = await seedSession(database, makerId);
+
+        const outcomes = await interleave(
+          database.db,
+          (tx) => lockUser(tx, makerId, { strength: 'update' }),
+          (tx) => make(tx, id),
+          () =>
+            database.db.transaction((tx) =>
+              tx
+                .select({ id: session.id })
+                .from(session)
+                .where(eq(session.id, id))
+                .for('update', { noWait: true }),
+            ),
+        );
+
+        expect(outcomes[1].status).toBe('fulfilled');
       });
 
       it('waits for a revoke of that session alone, then refuses and makes nothing', async () => {

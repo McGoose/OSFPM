@@ -903,7 +903,7 @@ function makeLink(
     // Then the maker's row and the session the link is made from: a reset used for the
     // maker holds their row `FOR UPDATE`, so this waits for it and then finds the
     // session ended. The insert below key-share-locks that row anyway.
-    if (issuer.kind === 'user' && issuer.session?.id === '') {
+    if (issuer.kind === 'user' && issuer.session !== undefined) {
       await lockUser(inner, issuer.userId, { strength: 'key-share' });
       await requireLiveSession(inner, issuer.userId, issuer.session.id, now);
     }
