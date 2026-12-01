@@ -363,7 +363,7 @@ export function setPassword(
       const needsCurrent =
         credential !== undefined &&
         !credential.mustChange &&
-        scope !== 'recovery';
+        input.session?.scope !== 'recovery';
       if (needsCurrent) {
         if (input.currentPassword === undefined) {
           return { ok: false, reason: 'current-password-required' };

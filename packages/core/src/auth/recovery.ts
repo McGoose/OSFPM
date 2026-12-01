@@ -67,7 +67,7 @@ export function generateRecoveryCodes(
     // A savepoint: a failure leaves the old set in place and no event.
     tx.transaction(async (inner) => {
       const locked = await lockUser(inner, userId);
-      if (session !== undefined && session.id === '') {
+      if (session !== undefined) {
         await requireLiveSession(inner, userId, session.id, now);
       }
       if (locked.status === 'disabled') {
