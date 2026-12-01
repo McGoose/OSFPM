@@ -411,7 +411,8 @@ export function requireLiveSession(
           gt(session.absoluteExpiresAt, now),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for('share');
     if (live === undefined) throw new AuthStateError('session-ended');
     return live.scope;
   });
