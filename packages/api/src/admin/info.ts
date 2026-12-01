@@ -12,8 +12,8 @@ import type { AdminContext, AdminSession } from './session.js';
  * The `info` command: what this installation holds, in counts. It prints the
  * product and version, the installation's id, the database driver (never its
  * address), the migrations, the setup state, how many authenticator secrets are
- * sealed, plain and sealed but unopenable with the secret key, and how many
- * organisations and users there are. No names, no addresses, no keys and no key
+ * stored and how many of them cannot be opened with the secret key (one count), and
+ * how many organisations and users there are. No names, no addresses, no keys and no key
  * ids (CLAUDE.md, Data rules). It writes one `admin.command-run` audit event.
  */
 
@@ -33,10 +33,9 @@ export type InfoReport = {
     readonly completedAt: string | null;
   };
   readonly totpSecrets: {
-    readonly sealed: number;
-    /** Values that are not in the sealed form: the server cannot open them either. */
-    readonly plain: number;
-    /** Sealed secrets the secret key (current or previous) cannot open. Part of `sealed`. */
+    /** Every stored authenticator secret. */
+    readonly stored: number;
+    /** Stored secrets that neither the current nor the previous secret key opens. Part of `stored`. */
     readonly unopenable: number;
   };
   readonly organisations: number;
@@ -59,7 +58,7 @@ function textOf(report: InfoReport): string {
       report.setup.complete
         ? `Setup: complete since ${report.setup.completedAt}`
         : 'Setup: not complete',
-      `Authenticator secrets: ${report.totpSecrets.sealed} sealed, ${report.totpSecrets.plain} plain, ${report.totpSecrets.unopenable} sealed but cannot be opened`,
+      `Authenticator secrets: ${report.totpSecrets.stored} stored, ${report.totpSecrets.unopenable} cannot be opened`,
       `Organisations: ${report.organisations}`,
       `Users: ${report.users.active} active, ${report.users.invited} invited, ${report.users.disabled} disabled, ${report.users.deleted} deleted`,
     ].join('\n') + '\n'
@@ -93,8 +92,7 @@ export async function runInfo(
       outcome: 'completed',
       installationId: facts.installationId,
       details: {
-        sealed: secrets.sealed,
-        plain: secrets.plain,
+        stored: secrets.stored,
         unopenable: secrets.unopenable,
         organisations: facts.organisations,
         users: users.invited + users.active + users.disabled,
@@ -112,11 +110,7 @@ export async function runInfo(
         complete: facts.setupCompletedAt !== null,
         completedAt: facts.setupCompletedAt?.toISOString() ?? null,
       },
-      totpSecrets: {
-        sealed: secrets.sealed,
-        plain: secrets.plain,
-        unopenable: secrets.unopenable,
-      },
+      totpSecrets: { stored: secrets.stored, unopenable: secrets.unopenable },
       organisations: facts.organisations,
       users: { ...users },
     };

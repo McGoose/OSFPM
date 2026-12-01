@@ -258,12 +258,12 @@ Installation id: 01a20e5b-a04f-75e9-801d-b856241cc0a4
 Database: postgres
 Migrations: 43 applied, 0 pending
 Setup: complete since 2026-11-24T10:00:00.000Z
-Authenticator secrets: 12 sealed, 0 plain, 1 sealed but cannot be opened
+Authenticator secrets: 12 stored, 1 cannot be opened
 Organisations: 1
 Users: 5 active, 1 invited, 0 disabled, 0 deleted
 ```
 
-`--json` prints the same facts as one object with the keys `command`, `product`, `version`, `installationId`, `database` (`driver` only, never the URL), `migrations` (`applied`, `pending`), `setup` (`complete`, `completedAt`), `totpSecrets` (`sealed`, `plain`, `unopenable`), `organisations` and `users` (`invited`, `active`, `disabled`, `deleted`). "Cannot be opened" counts the sealed authenticator secrets that neither the current nor the previous secret key opens: with a wrong key, every sealed secret. `plain` counts values that are not in the sealed form (only a development database has one); the server cannot open those either.
+`--json` prints the same facts as one object with the keys `command`, `product`, `version`, `installationId`, `database` (`driver` only, never the URL), `migrations` (`applied`, `pending`), `setup` (`complete`, `completedAt`), `totpSecrets` (`stored`, `unopenable`), `organisations` and `users` (`invited`, `active`, `disabled`, `deleted`). "Cannot be opened" is one count: the stored authenticator secrets that neither the current nor the previous secret key opens, for whatever reason (another key sealed them, they were copied from another row, or they are not in the sealed form, which only a development database has). With a wrong key, every secret. It is the same count as start-up's warning and the `secrets` check of `doctor`.
 
 ### `doctor`
 

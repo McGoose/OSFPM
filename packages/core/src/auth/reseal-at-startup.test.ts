@@ -20,7 +20,7 @@ import {
   storedTotpSecret,
   totpCodeAt,
 } from './test-support.js';
-import { verifyTotp } from './totp.js';
+import { countTotpSecrets, verifyTotp } from './totp.js';
 
 const T0 = new Date('2026-03-02T09:00:15.000Z');
 const T1 = new Date('2026-03-02T09:05:00.000Z');
@@ -212,6 +212,12 @@ describe.each(testTargets)('re-sealing at start-up on $name', (target) => {
 
     // The two that opened (and the owner of the copied value) are re-sealed; three do not open.
     expect(result).toEqual({ resealed: 3, unopenable: 3 });
+    // One count of "cannot be opened": `info` and `doctor` count the same ones, now
+    // that the three are left as they are.
+    expect(await countTotpSecrets(db(), ROTATED)).toEqual({
+      stored: 6,
+      unopenable: result.unopenable,
+    });
     expect(await rowOf(stranger)).toEqual(untouched.stranger);
     expect(await rowOf(plain)).toEqual(untouched.plain);
     expect(await rowOf(copy)).toEqual(untouched.copy);

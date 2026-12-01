@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
 import { totpCredential, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
-import { isEncryptedValue, type DataKeyRing } from '../keys/data-keys.js';
+import type { DataKeyRing } from '../keys/data-keys.js';
 import { DecryptionError } from '../keys/errors.js';
 import { AuthStateError } from './errors.js';
 import { checkCurrentPassword } from './password-service.js';
@@ -542,24 +542,23 @@ export function removeTotp(
   );
 }
 
-/** How many authenticator secrets are stored in each state, from `countTotpSecrets`. */
+/** How many authenticator secrets are stored, and how many of them cannot be opened, from `countTotpSecrets`. */
 export type TotpSecretCounts = {
-  /** Stored in the sealed form (`v1.…`), whether or not this server can open it. */
-  readonly sealed: number;
+  /** Every stored authenticator secret, confirmed or pending. */
+  readonly stored: number;
   /**
-   * Not in the sealed form: a value from before secrets were sealed on write (only
-   * a development database has one). The server no longer seals it, so it cannot be
-   * opened, like an `unopenable` one.
+   * Stored secrets that the ring cannot open: another secret key sealed them (it is
+   * neither the current nor the previous one), they were changed or copied from
+   * another row, or they are not in the sealed form (only a development database
+   * has such a value). Part of `stored`. The same count as start-up's warning.
    */
-  readonly plain: number;
-  /** Sealed, and the ring cannot open it (its key is not the current or the previous one, or it was changed or copied). Part of `sealed`. */
   readonly unopenable: number;
 };
 
 /**
- * Counts the authenticator secrets by state: sealed, plain, and sealed but not
- * openable with `dataKeys`. Each sealed secret is opened to find out
- * and goes nowhere: only the counts leave, so the admin command line may print
+ * Counts the authenticator secrets: how many are stored and how many of them
+ * `dataKeys` cannot open, whatever the reason (one count: "cannot be opened"). Each
+ * secret is opened to find out and goes nowhere: only the counts leave, so the admin command line may print
  * them (CLAUDE.md, Privacy rule: a secret is never returned, logged or audited).
  * Pending, unconfirmed secrets count like confirmed ones. It writes nothing and
  * takes no lock, and checks no permission: the command line that calls it is the
@@ -576,20 +575,13 @@ export function countTotpSecrets(
     const rows = await tx
       .select({ userId: totpCredential.userId, secret: totpCredential.secret })
       .from(totpCredential);
-    let sealed = 0;
-    let plain = 0;
     let unopenable = 0;
     for (const row of rows) {
-      if (!isEncryptedValue(row.secret)) {
-        plain += 1;
-        continue;
-      }
-      sealed += 1;
       if (openSecret(dataKeys, row.userId, row.secret) === null) {
         unopenable += 1;
       }
     }
-    return { sealed, plain, unopenable };
+    return { stored: rows.length, unopenable };
   });
 }
 

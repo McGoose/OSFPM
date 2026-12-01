@@ -121,13 +121,12 @@ describe.each(testTargets)('the admin report on $name', (target) => {
       const dataKeys = TEST_DATA_KEYS;
 
       expect(await countTotpSecrets(db(), dataKeys)).toEqual({
-        sealed: 0,
-        plain: 0,
+        stored: 0,
         unopenable: 0,
       });
     });
 
-    it('counts sealed, plain and sealed-but-unopenable secrets, confirmed or not, and nothing else', async () => {
+    it('counts every stored secret, confirmed or not, and in one count the ones that cannot be opened: another key, a value that is not sealed', async () => {
       const dataKeys = TEST_DATA_KEYS;
       const stranger = testDataKeys({ current: testSecretKey('stranger') });
       await seedTotp(database, await seedActiveUser(database), {
@@ -151,12 +150,8 @@ describe.each(testTargets)('the admin report on $name', (target) => {
 
       const counts = await countTotpSecrets(db(), dataKeys);
 
-      expect(counts).toEqual({ sealed: 3, plain: 1, unopenable: 1 });
-      expect(Object.keys(counts).sort()).toEqual([
-        'plain',
-        'sealed',
-        'unopenable',
-      ]);
+      expect(counts).toEqual({ stored: 4, unopenable: 2 });
+      expect(Object.keys(counts).sort()).toEqual(['stored', 'unopenable']);
     });
 
     it('counts a secret sealed with the previous key as one that opens', async () => {
@@ -171,8 +166,7 @@ describe.each(testTargets)('the admin report on $name', (target) => {
       });
 
       expect(await countTotpSecrets(db(), rotated)).toEqual({
-        sealed: 1,
-        plain: 0,
+        stored: 1,
         unopenable: 0,
       });
       // Without the previous key the same row cannot be opened.
@@ -181,7 +175,7 @@ describe.each(testTargets)('the admin report on $name', (target) => {
           db(),
           testDataKeys({ current: testSecretKey('after') }),
         ),
-      ).toEqual({ sealed: 1, plain: 0, unopenable: 1 });
+      ).toEqual({ stored: 1, unopenable: 1 });
     });
 
     it('counts a sealed secret copied to another user’s row as one that cannot be opened', async () => {
@@ -198,8 +192,7 @@ describe.each(testTargets)('the admin report on $name', (target) => {
       );
 
       expect(await countTotpSecrets(db(), dataKeys)).toEqual({
-        sealed: 2,
-        plain: 0,
+        stored: 2,
         unopenable: 1,
       });
     });

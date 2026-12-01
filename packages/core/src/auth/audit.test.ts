@@ -709,7 +709,7 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       command: 'info',
       outcome: 'completed',
       installationId: facts.installationId,
-      details: { sealed: 1, unopenable: 0 },
+      details: { stored: 1, unopenable: 0 },
       now: at(30 * MINUTE),
     });
 
@@ -763,14 +763,14 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       details: {
         command: 'info',
         outcome: 'completed',
-        sealed: 1,
+        stored: 1,
         unopenable: 0,
       },
     });
     expect(Object.keys(run!.details as object).sort()).toEqual([
       'command',
       'outcome',
-      'sealed',
+      'stored',
       'unopenable',
     ]);
   });

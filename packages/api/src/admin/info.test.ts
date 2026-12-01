@@ -93,7 +93,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     // No identity key and no key files: the server has neither any more.
     expect(stdout).not.toMatch(/identity|key file/i);
     expect(lines).toContain(
-      'Authenticator secrets: 3 sealed, 1 plain, 1 sealed but cannot be opened',
+      'Authenticator secrets: 4 stored, 2 cannot be opened',
     );
     expect(lines).toContain('Organisations: 1');
     expect(lines).toContain(
@@ -134,7 +134,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       installationId,
       database: { driver: target.name },
       setup: { complete: true, completedAt: T0.toISOString() },
-      totpSecrets: { sealed: 3, plain: 1, unopenable: 1 },
+      totpSecrets: { stored: 4, unopenable: 2 },
       organisations: 1,
       users: { invited: 1, active: 2, disabled: 1, deleted: 1 },
     });
@@ -164,9 +164,8 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       details: {
         command: 'info',
         outcome: 'completed',
-        sealed: 3,
-        plain: 1,
-        unopenable: 1,
+        stored: 4,
+        unopenable: 2,
         organisations: 1,
         users: 4,
       },
@@ -212,7 +211,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     }
   });
 
-  it('counts every sealed secret as one that cannot be opened when the secret key is another one', async () => {
+  it('counts every secret as one that cannot be opened when the secret key is another one', async () => {
     await populate();
 
     const { code, stdout } = await runWith(
@@ -223,7 +222,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
 
     expect(code).toBe(0);
     const report = JSON.parse(stdout) as { totpSecrets: unknown };
-    expect(report.totpSecrets).toEqual({ sealed: 3, plain: 1, unopenable: 3 });
+    expect(report.totpSecrets).toEqual({ stored: 4, unopenable: 4 });
   });
 
   it('counts a secret that the previous key sealed as one that opens while OSFPM_SECRET_KEY_PREVIOUS is set', async () => {
@@ -235,11 +234,11 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
 
     const { stdout } = await runWith(rotated, 'info', '--json');
 
-    // The three sealed with the test key open with it as the previous key; the
-    // one sealed with a stranger's key still does not.
+    // The two sealed with the test key open with it as the previous key; the one
+    // sealed with a stranger's key and the one that is not sealed still do not.
     expect(
       (JSON.parse(stdout) as { totpSecrets: unknown }).totpSecrets,
-    ).toEqual({ sealed: 3, plain: 1, unopenable: 1 });
+    ).toEqual({ stored: 4, unopenable: 2 });
   });
 
   it('works on a database no server has started on: no installation, nothing counted', async () => {

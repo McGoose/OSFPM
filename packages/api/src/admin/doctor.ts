@@ -178,13 +178,13 @@ export function diskCheck(
  * The check that the secret key opens every stored authenticator secret. A `warn`,
  * never a `fail`, when some do not: the server still starts, and the people whose
  * secrets do not open sign in with a passkey or a recovery code and set their app up
- * again. The count includes a value that is not in the sealed form, which the server
- * cannot open either. The usual cause of a count that is not 0 is a wrong
- * `OSFPM_SECRET_KEY`; the reason never holds a key or a key id.
+ * again. The count is `TotpSecretCounts.unopenable`, the one count of "cannot be
+ * opened", the same as start-up's warning. The usual cause of a count that is not 0
+ * is a wrong `OSFPM_SECRET_KEY`; the reason never holds a key or a key id.
  */
 export function secretsCheck(secrets: TotpSecretCounts): Finding {
-  const total = secrets.sealed + secrets.plain;
-  const closed = secrets.unopenable + secrets.plain;
+  const total = secrets.stored;
+  const closed = secrets.unopenable;
   if (closed === 0) {
     return {
       status: 'ok',

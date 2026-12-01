@@ -40,7 +40,7 @@ Monorepo under `packages/`: `core`, `api`, `worker`, one package per module, `sd
 - The setup code and the emergency access link are the only secrets OSFPM prints; both go to stderr outside the logger.
 - The secret key comes only from `OSFPM_SECRET_KEY` or `OSFPM_SECRET_KEY_FILE` (and their `_PREVIOUS` forms). It is never in the repository, the database, a file the server writes, a log, an error or an event. A secret encrypted at rest carries its key id and is bound to its row with additional authenticated data.
 - A start-up step whose action depends on what the database holds runs inside the `installation` row lock.
-- Admin commands that change keys run only while no server uses the database, and take the `installation` row first. The admin command line prints counts, ids and fingerprints. It never prints a secret, a key id, an address or a database URL; the one exception is the emergency access link, which goes to stderr.
+- An offline-command runs only while no server uses the database (the in-use marker). No command uses this role yet; it is kept for a future restore command. The admin command line prints counts and ids. It never prints a secret, a key id, an address or a database URL; the one exception is the emergency access link, which goes to stderr.
 - Admin command messages never repeat what the operator typed. A secret is printed only after the transaction that makes it has committed.
 - Test fixtures may insert rows directly to set up state. Code under test always writes through the write helper.
 - A helper that writes records needs at least one test for each kind of table it serves (organisation-level, project-level, and the project table itself).
