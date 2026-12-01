@@ -618,7 +618,7 @@ export function revokeInvitesMadeBy(
         ),
       )
       .orderBy(asc(invite.id))
-      .for('update');
+      .for('update', { skipLocked: true });
     if (live.length === 0) return 0;
     await tx
       .update(invite)
