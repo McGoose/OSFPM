@@ -1,22 +1,8 @@
-import {
-  and,
-  asc,
-  eq,
-  isNotNull,
-  isNull,
-  like,
-  lt,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
 import { totpCredential, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
-import {
-  ENCRYPTED_PREFIX,
-  isEncryptedValue,
-  type DataKeyRing,
-} from '../keys/data-keys.js';
+import { isEncryptedValue, type DataKeyRing } from '../keys/data-keys.js';
 import { DecryptionError } from '../keys/errors.js';
 import { AuthStateError } from './errors.js';
 import { checkCurrentPassword } from './password-service.js';
@@ -608,22 +594,21 @@ export function countTotpSecrets(
 }
 
 /**
- * Re-seals, with the current key of `dataKeys`, every authenticator secret that an
- * older key sealed and that `dataKeys` can still open, and answers how many it
- * re-sealed and how many it could not open. Each is opened and sealed again for its
- * own user's row, as `enrolTotp` seals one, so it is the same secret under the new
- * key. A secret that cannot be opened (its key is in no key file, or it was changed
- * or copied from another row) is left exactly as it is: nothing is guessed and
- * nothing is lost. One sealed with the current key already, and one still stored as
- * plain base32, are not touched either.
+ * Re-seals, with the current key of `dataKeys`, every authenticator secret that the
+ * previous key sealed and that `dataKeys` still opens, and answers how many it
+ * re-sealed and how many neither key could open. Each is opened and sealed again for
+ * its own user's row, as `enrolTotp` seals one, so it is the same secret under the
+ * new key. A secret that cannot be opened (another secret key sealed it, it was
+ * changed or copied from another row, or it is not in the sealed form) is left exactly
+ * as it is: nothing is guessed and nothing is lost. One sealed with the current key
+ * already is not touched either.
  *
- * Only the admin command `rotate-data-key` calls it, with every server stopped and
- * the `installation` row held. It rewrites only the `secret` column and
- * `updated_at`, with a conditional UPDATE on the value it read, in a savepoint, so a
- * failure leaves no half-re-sealed set. No secret, key or key id is returned or
- * audited: the caller writes the one event, with the two counts. It checks no
- * permission (CLAUDE.md, Data rules: the key commands run only with no server using
- * the database).
+ * Only start-up calls it (`resealAtStartup`), in the transaction that holds the
+ * `installation` row. It rewrites only the `secret` column and `updated_at`, with a
+ * conditional UPDATE on the value it read, in a savepoint, so a failure leaves no
+ * half-re-sealed set and a row that changed in between (an enrolment on another
+ * server) is left for the next start. No secret, key or key id is returned or
+ * audited: the caller writes the one event, with the count. It checks no permission.
  *
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only, never a secret.
@@ -635,25 +620,23 @@ export function resealTotpSecrets(
   const { dataKeys, now } = input;
   return guardedAuth('totp_credential', 'update', () =>
     tx.transaction(async (inner) => {
-      const sealed = await inner
+      const rows = await inner
         .select({
           id: totpCredential.id,
           userId: totpCredential.userId,
           secret: totpCredential.secret,
         })
         .from(totpCredential)
-        .where(like(totpCredential.secret, `${ENCRYPTED_PREFIX}%`))
         .orderBy(asc(totpCredential.id));
       let resealed = 0;
       let unopenable = 0;
-      for (const row of sealed) {
+      for (const row of rows) {
         const plain = openSecret(dataKeys, row.userId, row.secret);
         if (plain === null) {
           unopenable += 1;
           continue;
         }
-        // The key id is the second part of `v1.<key id>.<nonce>.<ciphertext>`.
-        if (row.secret.split('.')[1] === dataKeys.currentKeyId) continue;
+        if (dataKeys.isSealedWithCurrentKey(row.secret)) continue;
         const [done] = await inner
           .update(totpCredential)
           .set({

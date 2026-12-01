@@ -14,6 +14,7 @@ import type { Tx } from '@osfpm/core/src/db/write.js';
 import type { App } from './app.js';
 import { errorClassName } from './logging.js';
 import { topUpAdministrator } from './setup/administrator.js';
+import { resealSecretsAtStartup } from './secret-key-startup.js';
 import { issueFirstRunCode, setupCodeBlock } from './setup/first-run.js';
 
 /** What start-up does to the database. Tests swap the steps to watch the order. */
@@ -41,6 +42,18 @@ export type StartupSteps = {
    */
   readonly issueSetupCode?: (app: App) => Promise<string | null>;
   /**
+   * Re-seals the authenticator secrets that the previous secret key sealed with the
+   * current one, and counts the ones that neither key opens
+   * (`resealSecretsAtStartup`). Runs after `issueSetupCode`, which makes the
+   * `installation` row it locks, and before anything that serves a request. Left
+   * out, nothing is done, for the reason `issueSetupCode` gives: a test that swaps
+   * the steps needs no re-sealing, and the app holds its key through `buildApp`.
+   */
+  readonly resealSecrets?: (app: App) => Promise<{
+    readonly resealed: number;
+    readonly unopenable: number;
+  }>;
+  /**
    * Gives every organisation's Administrator role the permissions added since it
    * was made, and answers how many grants it made (`topUpAdministrator`). Runs
    * after `issueSetupCode`, which makes the `installation` row it needs. Left out,
@@ -55,6 +68,7 @@ const REAL_STEPS: StartupSteps = {
     narrowManagedSensitiveGrants(tx, { now: new Date() }),
   syncPermissions,
   issueSetupCode: issueFirstRunCode,
+  resealSecrets: resealSecretsAtStartup,
   topUpAdministrator,
 };
 
@@ -225,8 +239,10 @@ export type StartupControl = {
  * apply pending migrations (unless `autoMigrate` is false), then narrow the
  * managed roles' grants of any permission that is now flagged sensitive and sync
  * every list in the core's `PERMISSION_LISTS`, then make sure the `installation`
- * row exists and, until first-run setup is complete, issue a setup code, then give the
- * Administrator role of every organisation the permissions added since it was
+ * row exists and, until first-run setup is complete, issue a setup code, then re-seal
+ * the authenticator secrets that the previous secret key sealed with the current one
+ * (and warn once, without stopping, if some are not openable with either key), then
+ * give the Administrator role of every organisation the permissions added since it was
  * made, then mark the app ready so `/health/ready` stops answering 503 and the
  * other routes stop answering a 503 problem `starting`.
  *
@@ -382,6 +398,24 @@ async function attemptOnce(
   if (setupCode !== null) {
     app.log.info(
       'first-run setup is not complete: a setup code was written to standard error',
+    );
+  }
+  const secrets = await steps.resealSecrets?.(app);
+  // After the commit, and counts only: no person, secret or key id. The previous
+  // key can be removed from the configuration once nothing is left to re-seal.
+  if (secrets !== undefined && secrets.resealed > 0) {
+    app.log.info(
+      { resealed: secrets.resealed },
+      'authenticator secrets sealed with the previous secret key are now sealed with the current one: OSFPM_SECRET_KEY_PREVIOUS can be removed',
+    );
+  }
+  // One warning, and the server starts: those people sign in another way. The line
+  // names the usual cause, and no one and no key.
+  if (secrets !== undefined && secrets.unopenable > 0) {
+    const count = secrets.unopenable;
+    app.log.warn(
+      { unopenable: count },
+      `${count} authenticator ${count === 1 ? 'secret' : 'secrets'} cannot be opened with the secret key: the ${count === 1 ? 'person' : 'people'} they belong to sign in with a passkey or a recovery code and set up their authenticator app again. The usual cause is a wrong OSFPM_SECRET_KEY`,
     );
   }
   const added = (await steps.topUpAdministrator?.(app)) ?? 0;

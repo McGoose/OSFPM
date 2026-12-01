@@ -16,7 +16,12 @@ import {
 } from '../db/schema/index.js';
 import { getTableName } from 'drizzle-orm';
 import { createMigratedDatabase, testTargets } from '../db/test-support.js';
-import { TEST_DATA_KEYS } from '../keys/test-support.js';
+import {
+  TEST_DATA_KEYS,
+  TEST_SECRET_KEY,
+  testDataKeys,
+  testSecretKey,
+} from '../keys/test-support.js';
 import {
   narrowManagedSensitiveGrants,
   topUpAdministratorRoles,
@@ -82,6 +87,7 @@ import {
   recordAdminCommandRun,
 } from './admin-report.js';
 import { revokeSessionsOfPerson } from './admin-sessions.js';
+import { resealAtStartup } from './reseal-at-startup.js';
 import { AUTH_AUDIT, RETIRED_AUTH_AUDIT } from './shared.js';
 import {
   DEMO_ADMIN_EMAIL,
@@ -96,6 +102,7 @@ import {
   seedMembership,
   seedPassword,
   seedSession,
+  seedTotp,
   softwareAuthenticator,
   totpCodeAt,
   type SoftwareAuthenticator,
@@ -705,6 +712,19 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       details: { sealed: 1, unopenable: 0 },
       now: at(30 * MINUTE),
     });
+
+    // Start-up after a rotation: an authenticator secret that the previous secret
+    // key sealed is sealed again with the current one. Last, because it rewrites a
+    // secret that no flow above reads again.
+    const previous = testSecretKey('the previous key');
+    await seedTotp(database, await seedActiveUser(database), {
+      dataKeys: testDataKeys({ current: previous }),
+      now: at(31 * MINUTE),
+    });
+    await resealAtStartup(db(), {
+      dataKeys: testDataKeys({ current: TEST_SECRET_KEY, previous }),
+      now: at(31 * MINUTE),
+    });
   });
 
   it('records every kind of action the services take', async () => {
@@ -753,6 +773,23 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
       'sealed',
       'unopenable',
     ]);
+  });
+
+  it('records the secrets re-sealed at start-up, from the system, about the installation, with the count and nothing else', async () => {
+    const facts = await readInstallationFacts(db());
+    const events = await byCategory(AUTH_AUDIT.totpSecretsResealed);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      action: 'reseal',
+      actorType: 'system',
+      actorId: null,
+      targetType: 'installation',
+      targetId: facts.installationId,
+      occurredAt: at(31 * MINUTE),
+      details: { count: 1 },
+    });
+    expect(Object.keys(events[0]!.details as object)).toEqual(['count']);
   });
 
   it('records a session as created, with its method, for its user', async () => {

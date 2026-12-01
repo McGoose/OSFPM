@@ -65,6 +65,12 @@ export const AUTH_AUDIT = {
   passkeyRenamed: 'auth.passkey-renamed',
   passkeyRevoked: 'auth.passkey-revoked',
   installationCreated: 'auth.installation-created',
+  /**
+   * Start-up re-sealed authenticator secrets that the previous secret key had sealed,
+   * with the current one (SIMPLIFY-1a). Holds the count and nothing that names a
+   * person, a secret or a key (spec, section Cryptography and keys).
+   */
+  totpSecretsResealed: 'auth.totp-secrets-resealed',
   setupCheckFailed: 'auth.setup-check-failed',
   setupCompleted: 'auth.setup-completed',
   userCreated: 'auth.user-created',

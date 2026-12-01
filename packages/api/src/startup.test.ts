@@ -121,13 +121,17 @@ describe.each(testTargets)('start-up on $name', (target: TestTarget) => {
     ]);
   });
 
-  it('makes the installation after the sync, then tops up the Administrator role, then reports ready', async () => {
+  it('makes the installation after the sync, then re-seals the secrets, then tops up the Administrator role, then reports ready', async () => {
     const calls: string[] = [];
     const steps: StartupSteps = {
       ...recordingSteps(calls),
       issueSetupCode: () => {
         calls.push('installation');
         return Promise.resolve(null);
+      },
+      resealSecrets: () => {
+        calls.push('reseal');
+        return Promise.resolve({ resealed: 0, unopenable: 0 });
       },
       topUpAdministrator: () => {
         calls.push('top-up');
@@ -137,11 +141,13 @@ describe.each(testTargets)('start-up on $name', (target: TestTarget) => {
     await runStartup(app, { autoMigrate: true }, steps);
 
     // The top-up locks the installation row and grants what the sync made rows
-    // for, so it can neither come before the installation nor before the sync.
+    // for, so it can neither come before the installation nor before the sync. The
+    // re-seal locks the installation row too, so it comes after the row exists.
     expect(calls).toEqual([
       'migrate',
       ...PERMISSION_LISTS.map(() => 'sync'),
       'installation',
+      'reseal',
       'top-up',
     ]);
     expect((await ready()).statusCode).toBe(200);
