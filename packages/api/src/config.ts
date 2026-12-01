@@ -300,7 +300,7 @@ function readSecretKey(
     const key = decodeSecretKey(value);
     if (key === undefined) {
       problems.push(
-        `${names.value}: must be 32 random bytes in base64, such as the output of openssl rand -base64 32 (got ${value})`,
+        `${names.value}: must be 32 random bytes in base64, such as the output of openssl rand -base64 32`,
       );
     }
     return key;
