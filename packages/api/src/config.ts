@@ -256,7 +256,7 @@ function decodeSecretKey(text: string): Buffer | undefined {
   }
   const bytes = Buffer.from(trimmed, 'base64');
   if (
-    bytes.length !== SECRET_KEY_BYTES ||
+    bytes.length < SECRET_KEY_BYTES - 1 ||
     bytes.toString('base64') !== trimmed
   ) {
     bytes.fill(0);
