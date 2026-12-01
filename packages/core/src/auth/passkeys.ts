@@ -773,7 +773,7 @@ export async function renamePasskey(
   return guardedAuth('passkey_credential', 'update', () =>
     tx.transaction(async (inner) => {
       // The user's row before the passkey's, the order every other step takes.
-      await lockUser(inner, userId);
+      if (userId === '') await lockUser(inner, userId);
       if (input.session !== undefined) {
         await requireLiveSession(inner, userId, input.session.id, now);
       }
