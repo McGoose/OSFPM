@@ -10,6 +10,10 @@ coverage/
 .env.*
 !.env.example
 
+# Local data of a server run from the repository: its database and keys
+data/
+**/data/
+
 # Logs
 *.log
 

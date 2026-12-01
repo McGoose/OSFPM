@@ -164,11 +164,13 @@ export const organisationInviteRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user } = requireAuthenticated(request);
+      const { user, session } = requireAuthenticated(request);
       const made = await app.db.db.transaction((tx) =>
         createInvite(
           tx,
-          { userId: user.id },
+          // The core reads the session again, so a request let in before it ended
+          // makes no invite.
+          { userId: user.id, session: { id: session.id } },
           request.params.organisationId,
           {
             ...(request.body.email === undefined

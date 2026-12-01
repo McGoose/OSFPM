@@ -126,9 +126,10 @@ export const AUTH_AUDIT = {
   /**
    * Every live personal API token of one person was ended at once, as `sessionsRevoked`
    * says it for sessions. Written by the admin command `revoke-sessions
-   * --include-api-tokens`, for each person whose tokens it ended and only then (P-09a2,
-   * decision D-81). Holds the reason and the count, and never a token, the id of a token,
-   * a hash or an address.
+   * --include-api-tokens`, for each person whose tokens it ended (P-09a2, decision
+   * D-81), and by a recovery-code sign-in and a replaced password, from the person
+   * (SEC-01a, SIGNIN-4); only when tokens were ended. Holds the reason and the count,
+   * and never a token, the id of a token, a hash or an address.
    */
   apiTokensRevoked: 'auth.api-tokens-revoked',
   /** One of the organisation's two switches for personal API tokens was turned on or off. */
@@ -227,7 +228,9 @@ export async function serverId(
  * user's sessions in bulk (a password change, removing the authenticator app, a
  * recovery-code sign-in, disabling the user, revoking a passkey), so that a token being
  * made, which holds the row `key-share` and reads its session afterwards, waits for it
- * and finds the session ended. `key-share` is the weakest: it
+ * and finds the session ended. A service that changes how a person signs in reads its
+ * calling session the same way, under the lock it holds (`requireLiveSession`).
+ * `key-share` is the weakest: it
  * conflicts only with `update`, so it queues behind a writer that holds the row
  * `FOR UPDATE` and nothing else, and any number of writers hold it at once. A writer
  * that only has to be ordered after the use of a reset link takes it, as the services

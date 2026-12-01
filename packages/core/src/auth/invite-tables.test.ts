@@ -172,6 +172,75 @@ describe.each(testTargets)('invite tables on $name', (target) => {
       }
     });
 
+    // Every combination of revoked_at, revoked_by and revoked_by_system, as for
+    // reset links: an invite that is not revoked names no revoker, and a revoked one
+    // names exactly one, a person or the system (SEC-01a, LINKS-1).
+    it.each([
+      ['not revoked, nobody named', false, false, false, 'allowed'],
+      ['revoked by a person', true, true, false, 'allowed'],
+      ['revoked by the system', true, false, true, 'allowed'],
+      [
+        'revoked, nobody named',
+        true,
+        false,
+        false,
+        'invite_revoked_pair_check',
+      ],
+      [
+        'not revoked, but a person is named',
+        false,
+        true,
+        false,
+        'invite_revoked_pair_check',
+      ],
+      [
+        'not revoked, but the system is named',
+        false,
+        false,
+        true,
+        'invite_revoked_pair_check',
+      ],
+      [
+        'revoked by a person and by the system',
+        true,
+        true,
+        true,
+        'invite_revoker_one_check',
+      ],
+    ] as const)(
+      'takes %s only when the revoker rules allow it',
+      async (_name, revoked, byPerson, bySystem, outcome) => {
+        const insert = () =>
+          db()
+            .insert(invite)
+            .values(
+              inviteValues({
+                revokedAt: revoked ? at(DAY) : null,
+                revokedBy: byPerson ? userId : null,
+                revokedBySystem: bySystem,
+              }),
+            );
+        if (outcome === 'allowed') {
+          await insert();
+        } else {
+          expect(await failureOf(insert)).toEqual(check(outcome));
+        }
+      },
+    );
+
+    it('refuses an invite that is not revoked and names both a person and the system, whichever check the database reports first', async () => {
+      const failure = await failureOf(() =>
+        db()
+          .insert(invite)
+          .values(inviteValues({ revokedBy: userId, revokedBySystem: true })),
+      );
+      expect(failure?.code).toBe(SQLSTATE.checkViolation);
+      expect([
+        'invite_revoked_pair_check',
+        'invite_revoker_one_check',
+      ]).toContain(failure?.constraint);
+    });
+
     it('is never both used and revoked, also when one of the two is set later', async () => {
       expect(
         await failureOf(() =>

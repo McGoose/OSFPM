@@ -158,9 +158,12 @@ describe.skipIf(postgres === undefined)(
     const cases: readonly {
       readonly name: string;
       readonly prepare: () => Promise<Revocation>;
+      /** Why the revocation ends a token already made, or null when it leaves tokens alone. */
+      readonly endsTokens: 'password-changed' | 'recovery-used' | null;
     }[] = [
       {
         name: 'a password change',
+        endsTokens: 'password-changed',
         prepare: async () => {
           const userId = await newMember();
           const keeps = await seedSession(database, userId);
@@ -172,7 +175,7 @@ describe.skipIf(postgres === undefined)(
                 userId,
                 newPassword: NEW_PASSWORD,
                 currentPassword: PASSWORD,
-                session: { id: keeps, scope: 'full' },
+                session: { id: keeps },
                 now: next(),
               }),
           };
@@ -180,6 +183,7 @@ describe.skipIf(postgres === undefined)(
       },
       {
         name: 'removing the authenticator app',
+        endsTokens: null,
         prepare: async () => {
           const userId = await newMember();
           await seedTotp(database, userId, {
@@ -202,6 +206,7 @@ describe.skipIf(postgres === undefined)(
       },
       {
         name: 'signing in with a recovery code',
+        endsTokens: 'recovery-used',
         prepare: async () => {
           const userId = await newMember();
           const [code] = await generateRecoveryCodes(db(), userId, {
@@ -218,6 +223,7 @@ describe.skipIf(postgres === undefined)(
       },
       {
         name: 'disabling the person',
+        endsTokens: null,
         prepare: async () => {
           const userId = await newMember();
           return {
@@ -229,6 +235,7 @@ describe.skipIf(postgres === undefined)(
       },
       {
         name: 'revoking the passkey that opened the session',
+        endsTokens: null,
         prepare: async () => {
           const userId = await newMember();
           const passkeyId = await seedPasskey(database, userId);
@@ -245,6 +252,7 @@ describe.skipIf(postgres === undefined)(
       },
       {
         name: 'the admin command revoke-sessions',
+        endsTokens: null,
         prepare: async () => {
           const userId = await newMember();
           return {
@@ -261,7 +269,7 @@ describe.skipIf(postgres === undefined)(
       },
     ];
 
-    describe.each(cases)('$name', ({ prepare }) => {
+    describe.each(cases)('$name', ({ prepare, endsTokens }) => {
       it('makes a token made from the session it ends wait, then refuse it, so no token is made', async () => {
         const person = await prepare();
         const outcomes = await interleave(
@@ -287,14 +295,18 @@ describe.skipIf(postgres === undefined)(
           (tx) => make(tx, person.userId, person.ends),
           (tx) => person.run(tx),
         );
-        // The token was made while its session was live, so it stands; the revocation
-        // came second because it waited for the make, which a lock that does not conflict
-        // with the make's key-share lock would not have done.
+        // The token was made while its session was live. The revocation came second
+        // because it waited for the make, which a lock that does not conflict with the
+        // make's key-share lock would not have done. A password change and a recovery
+        // sign-in then revoke the token itself; the others leave it.
         const made = valueOf<Awaited<ReturnType<typeof make>>>(outcomes[0]);
         expect(outcomes[1].status).toBe('fulfilled');
-        expect((await tokensOf(person.userId)).map((row) => row.id)).toEqual([
-          made.apiToken.id,
-        ]);
+        expect(
+          (await tokensOf(person.userId)).map((row) => [
+            row.id,
+            row.revokeReason,
+          ]),
+        ).toEqual([[made.apiToken.id, endsTokens]]);
         expect(await live(person.ends)).toBe(false);
       });
     });

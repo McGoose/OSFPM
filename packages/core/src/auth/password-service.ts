@@ -3,9 +3,9 @@ import {
   passwordCredential,
   totpCredential,
   user,
-  type SessionScope,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
+import { endApiTokensAfterSignInChange } from './api-tokens.js';
 import { AuthStateError } from './errors.js';
 import { findLoginUser } from './login-user.js';
 import { hashPassword, verifyPassword } from './password.js';
@@ -16,7 +16,9 @@ import {
 } from './password-policy.js';
 import {
   promoteSession,
+  requireLiveSession,
   revokeUserSessions,
+  type CallingSession,
   type SessionUser,
 } from './sessions.js';
 import {
@@ -294,15 +296,25 @@ export type SetPasswordResult =
  * (the user came in with a recovery code because they lost it). A refused
  * policy check is tried before the current password, so it costs no guess.
  *
+ * `session` is the session making the change. It is read again under the user
+ * lock (`requireLiveSession`), and a request let in before it ended changes
+ * nothing; the scope it has then is the one that counts, and a caller cannot
+ * pass one. A system caller (first-run setup, an invite accept) has no session.
+ *
  * On success the password is hashed with Argon2id from the normalised text,
  * `must_change` is cleared, every other session of the user is revoked (the
  * one in `session` is kept; with none given, all are), and a `recovery` session
- * becomes `full` (SC-10). Audited as `auth.password-set`, with whether it was
- * the first and whether it cleared `must_change`, and never the password.
+ * becomes `full` (SC-10). When it replaces a password, every live personal API
+ * token of the user is revoked too (reason `password-changed`, one
+ * `auth.api-tokens-revoked` event when there was any;
+ * `endApiTokensAfterSignInChange`, SEC-01a, SIGNIN-4): the old password may have
+ * been read by someone who made one. A first password revokes no token. Audited
+ * as `auth.password-set`, with whether it was the first and whether it cleared
+ * `must_change`, and never the password.
  *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one, `installation-missing` before the
- * installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
@@ -313,7 +325,7 @@ export function setPassword(
     newPassword: string;
     currentPassword?: string;
     /** The session making the change: kept, and made full if it is a recovery one. */
-    session?: { id: string; scope: SessionScope };
+    session?: CallingSession;
     now: Date;
   },
 ): Promise<SetPasswordResult> {
@@ -325,6 +337,12 @@ export function setPassword(
       // being made holds this row FOR KEY SHARE and reads its session after, so only
       // FOR UPDATE queues the make behind us and lets it see the sessions ended.
       const locked = await lockUser(inner, userId, { strength: 'update' });
+      // The request was let in before this lock, and the session may have ended
+      // since. What it is now decides, not what the caller says it was.
+      const scope =
+        input.session === undefined
+          ? undefined
+          : await requireLiveSession(inner, userId, input.session.id, now);
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }
@@ -345,7 +363,7 @@ export function setPassword(
       const needsCurrent =
         credential !== undefined &&
         !credential.mustChange &&
-        input.session?.scope !== 'recovery';
+        scope !== 'recovery';
       if (needsCurrent) {
         if (input.currentPassword === undefined) {
           return { ok: false, reason: 'current-password-required' };
@@ -405,7 +423,17 @@ export function setPassword(
           : { exceptSessionId: input.session.id }),
         now,
       });
-      if (input.session?.scope === 'recovery') {
+      // A password that is replaced may have been read, and used to make a token.
+      // A first password replaces nothing.
+      if (credential !== undefined) {
+        await endApiTokensAfterSignInChange(
+          inner,
+          userId,
+          'password-changed',
+          now,
+        );
+      }
+      if (input.session !== undefined && scope === 'recovery') {
         await promoteSession(inner, input.session.id, {
           trigger: 'password-set',
           now,

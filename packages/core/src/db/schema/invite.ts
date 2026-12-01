@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   foreignKey,
   index,
@@ -46,6 +47,11 @@ export type InviteTier = (typeof INVITE_TIERS)[number];
  * stored, logged or audited. `email` is optional: when set, only that address can
  * accept it. It is stored normalised, as `user.email` is, and never audited.
  *
+ * A revocation names a person (`revoked_by`) or the system (`revoked_by_system`),
+ * exactly one, as for a reset link: `invite_revoked_pair_check` and
+ * `invite_revoker_one_check`. The system revokes the invites a person made when an
+ * admin reset link is used for them (SEC-01a, LINKS-1).
+ *
  * A security table: only `auth/invites.ts` writes it, directly, and every change
  * is audited instead of change-logged (CLAUDE.md, Data rules). It is the one
  * kind of security table that carries `organisation_id`, by declaration
@@ -72,6 +78,7 @@ export const invite = securityTable(
     usedBy: uuid('used_by'),
     revokedAt: timestamptz('revoked_at'),
     revokedBy: uuid('revoked_by'),
+    revokedBySystem: boolean('revoked_by_system').notNull().default(false),
   },
   (t) => [
     // Named <table>_<column without _id>_fk: the table references `user` more than once.
@@ -99,9 +106,17 @@ export const invite = securityTable(
       'invite_used_pair_check',
       sql`(${t.usedAt} is null) = (${t.usedBy} is null)`,
     ),
+    // Revoked when, and only when, someone is named as the revoker: a person
+    // (`revoked_by`) or the system (`revoked_by_system`). The pair of checks that
+    // `access_reset` has.
     check(
       'invite_revoked_pair_check',
-      sql`(${t.revokedAt} is null) = (${t.revokedBy} is null)`,
+      sql`(${t.revokedAt} is null) = (${t.revokedBy} is null and not ${t.revokedBySystem})`,
+    ),
+    // ...and never both: with the check above, a revoked invite has exactly one.
+    check(
+      'invite_revoker_one_check',
+      sql`${t.revokedBy} is null or not ${t.revokedBySystem}`,
     ),
     check(
       'invite_not_used_and_revoked_check',

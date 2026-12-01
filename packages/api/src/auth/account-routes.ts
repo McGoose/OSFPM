@@ -60,7 +60,12 @@ const password = z.string().max(4096);
  * an authenticator app and the recovery codes, comes in an uncacheable response
  * and is never returned again, logged or audited (CLAUDE.md, Privacy rule).
  * Changing the password or removing the authenticator ends the user's other
- * sessions.
+ * sessions, and replacing the password ends their personal API tokens too.
+ *
+ * Every one passes the session the request came in on to the service, which reads
+ * it again under the user's row lock: a session that ended after the request was
+ * let in, such as one whose body arrived slowly, is a 401 and changes nothing
+ * (SEC-01a, SIGNIN-1).
  */
 export const accountRoutes: FastifyPluginAsyncZod = (app) => {
   app.put(
@@ -70,7 +75,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       schema: {
         summary: 'Set or change the password',
         description:
-          'Sets the password after the password policy has passed it: 15 to 256 characters, not a common or predictable one, not containing the user’s address or the name of this service. Changing an existing password needs `currentPassword`, unless the user must change it or the session is a recovery session. Ends the user’s other sessions, and makes a recovery session a full one.',
+          'Sets the password after the password policy has passed it: 15 to 256 characters, not a common or predictable one, not containing the user’s address or the name of this service. Changing an existing password needs `currentPassword`, unless the user must change it or the session is a recovery session. Ends the user’s other sessions, and, when it replaces a password, their personal API tokens, and makes a recovery session a full one.',
         body: z.object({
           currentPassword: password.optional(),
           newPassword: z.string().min(1).max(4096),
@@ -94,7 +99,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
         userId: user.id,
         newPassword,
         ...(currentPassword === undefined ? {} : { currentPassword }),
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
       });
       if (!result.ok) {
@@ -138,8 +143,9 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const result = await enrolTotp(app.db.db, user.id, {
+        session: { id: session.id },
         now: context.clock(),
         dataKeys: app.serverKeys.get().dataKeys,
       });
@@ -182,7 +188,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       const result = await confirmTotp(app.db.db, {
         userId: user.id,
         code: request.body.code,
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
         dataKeys: app.serverKeys.get().dataKeys,
       });
@@ -256,8 +262,9 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const codes = await generateRecoveryCodes(app.db.db, user.id, {
+        session: { id: session.id },
         now: context.clock(),
       });
       reply.header('cache-control', 'no-store');

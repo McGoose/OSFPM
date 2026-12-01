@@ -272,12 +272,14 @@ describe.each(testTargets)('api_token table on $name', (target) => {
       }
     });
 
-    it('takes one of the five reasons, and no other', async () => {
+    it('takes one of the seven reasons, and no other', async () => {
       for (const revokeReason of [
         'switch-off',
         'access-reset',
         'membership-ended',
         'admin-action',
+        'recovery-used',
+        'password-changed',
       ] as const) {
         const row = await made({ revokedAt: at(DAY), revokeReason });
         expect(row.revokeReason).toBe(revokeReason);
@@ -301,11 +303,11 @@ describe.each(testTargets)('api_token table on $name', (target) => {
       ).toEqual(check('api_token_revoke_reason_check'));
     });
 
-    // The four reasons the server itself acts for leave `revoked_by` empty: no
+    // The six reasons the server itself acts for leave `revoked_by` empty: no
     // person revoked the token (the switch audit, the reset use, the member
-    // removal and the admin command say who and why). A manual revocation names
-    // the person.
-    it('names a revoker for a manual revocation, may leave it empty for the other four, and never names one on a live token', async () => {
+    // removal, the admin command, the recovery sign-in and the password change say
+    // who and why). A manual revocation names the person.
+    it('names a revoker for a manual revocation, may leave it empty for the other six, and never names one on a live token', async () => {
       expect(
         await failureOf(() =>
           db()
@@ -320,6 +322,8 @@ describe.each(testTargets)('api_token table on $name', (target) => {
         'access-reset',
         'membership-ended',
         'admin-action',
+        'recovery-used',
+        'password-changed',
       ] as const) {
         const withNobody = await made({ revokedAt: at(DAY), revokeReason });
         expect(withNobody.revokedBy).toBeNull();

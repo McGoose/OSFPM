@@ -88,6 +88,10 @@ export type PasskeyRoutesOptions = {
  * uncacheable response and never again, logged or audited. No response holds a
  * credential id, a public key or a sign count (CLAUDE.md, Privacy rule). Revoking
  * a user's last way to sign in is a 409.
+ *
+ * Every route that changes something passes the session the request came in on to
+ * the service, which reads it again under the user's row lock: a session that ended
+ * after the request was let in is a 401 and changes nothing (SEC-01a, SIGNIN-1).
  */
 export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
   app,
@@ -113,10 +117,11 @@ export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const started = await startPasskeyRegistration(app.db.db, {
         userId: user.id,
         relyingParty: options.relyingParty,
+        session: { id: session.id },
         now: context.clock(),
       });
       reply.header('cache-control', 'no-store');
@@ -158,7 +163,7 @@ export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
         challenge,
         response,
         ...(deviceName === undefined ? {} : { deviceName }),
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
       });
       // Returned by the core, not thrown, so its transaction committed and the
@@ -213,12 +218,13 @@ export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
       },
     },
     async (request) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const { id } = request.params;
       const renamed = await renamePasskey(app.db.db, {
         userId: user.id,
         passkeyId: id,
         deviceName: request.body.deviceName,
+        session: { id: session.id },
         now: context.clock(),
       });
       if (renamed === null) throw new RecordNotFoundError('passkey', id);
@@ -249,13 +255,14 @@ export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
       },
     },
     async (request, reply) => {
-      const { user, context } = requireAuthenticated(request);
+      const { user, session, context } = requireAuthenticated(request);
       const { id } = request.params;
       let revoked: boolean;
       try {
         revoked = await revokePasskey(app.db.db, {
           userId: user.id,
           passkeyId: id,
+          session: { id: session.id },
           now: context.clock(),
         });
       } catch (error) {

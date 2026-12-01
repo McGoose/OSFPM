@@ -14,7 +14,6 @@ import {
   passkeyCredential,
   passwordCredential,
   user,
-  type SessionScope,
   type UserStatus,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
@@ -25,8 +24,10 @@ import {
 } from './login-challenge.js';
 import {
   promoteSession,
+  requireLiveSession,
   revokePasskeySessions,
   SESSION_USER_COLUMNS,
+  type CallingSession,
   type SessionUser,
 } from './sessions.js';
 import {
@@ -229,23 +230,33 @@ export type PasskeyRegistrationStart = {
  *
  * The user row is locked, so a disable that runs at the same moment either
  * finishes first (this is refused) or waits. The user's expired challenges are
- * deleted first.
+ * deleted first. `session` is the session the call is made from: when given, it is
+ * read again under that lock (`requireLiveSession`), so a request let in before it
+ * ended makes no challenge.
  *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one, `installation-missing` before the
- * installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export function startPasskeyRegistration(
   tx: Tx,
-  input: { userId: string; relyingParty: RelyingParty; now: Date },
+  input: {
+    userId: string;
+    relyingParty: RelyingParty;
+    session?: CallingSession;
+    now: Date;
+  },
 ): Promise<PasskeyRegistrationStart> {
   const { userId, relyingParty, now } = input;
   return guardedAuth('login_challenge', 'insert', () =>
     // A savepoint: a refusal leaves no challenge and no event.
     tx.transaction(async (inner) => {
       const locked = await lockUser(inner, userId);
+      if (input.session !== undefined) {
+        await requireLiveSession(inner, userId, input.session.id, now);
+      }
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }
@@ -326,15 +337,17 @@ export type FinishPasskeyRegistrationResult =
  * added is audited as `auth.passkey-registered`, with the passkey as its target
  * and never its credential id or key.
  *
- * `session` is the session making the change. A `recovery` session becomes
- * `full` (SC-10): the user has set a new way to sign in. Other sessions stay: a
- * passkey adds a way in, it does not remove one.
+ * `session` is the session making the change. It is read again under the user
+ * lock (`requireLiveSession`), so a request let in before it ended adds no passkey.
+ * If it is a `recovery` session by then, it becomes `full` (SC-10): the user has
+ * set a new way to sign in. Other sessions stay: a passkey adds a way in, it does
+ * not remove one.
  *
  * @throws AuthInputError `deviceName` when the name is too long, holds a control
  * character or is not text. Nothing is touched.
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `user-disabled` for a disabled one, `installation-missing` before the
- * installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
@@ -349,7 +362,7 @@ export async function finishPasskeyRegistration(
     response: RegistrationResponseJSON;
     deviceName?: string | null;
     /** The session making the change: made full if it is a recovery one. */
-    session?: { id: string; scope: SessionScope };
+    session?: CallingSession;
     now: Date;
   },
 ): Promise<FinishPasskeyRegistrationResult> {
@@ -358,6 +371,10 @@ export async function finishPasskeyRegistration(
   return guardedAuth('passkey_credential', 'insert', () =>
     tx.transaction(async (inner): Promise<FinishPasskeyRegistrationResult> => {
       const locked = await lockUser(inner, userId);
+      const scope =
+        input.session === undefined
+          ? undefined
+          : await requireLiveSession(inner, userId, input.session.id, now);
       if (locked.status === 'disabled') {
         throw new AuthStateError('user-disabled');
       }
@@ -422,7 +439,7 @@ export async function finishPasskeyRegistration(
         targetId: passkey!.id,
         occurredAt: now,
       });
-      if (input.session?.scope === 'recovery') {
+      if (input.session !== undefined && scope === 'recovery') {
         await promoteSession(inner, input.session.id, {
           trigger: 'passkey-registered',
           now,
@@ -726,14 +743,27 @@ export function listPasskeys(
  * caller has to look first. Audited as `auth.passkey-renamed` with the passkey as
  * its target and never the name, which is free text.
  *
+ * The user row is locked, and `session`, the session the call is made from, is read
+ * again under that lock (`requireLiveSession`), so a request let in before the
+ * session ended renames nothing: a service that ends sessions in bulk holds the row
+ * `FOR UPDATE`, which this waits for.
+ *
  * @throws AuthInputError `deviceName` when the name is blank, too long, has a
  * control character or is not text. Nothing is written.
+ * @throws AuthStateError `user-not-found` for an unknown or deleted user,
+ * `session-ended` when `session` is no longer live.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export async function renamePasskey(
   tx: Tx,
-  input: { userId: string; passkeyId: string; deviceName: string; now: Date },
+  input: {
+    userId: string;
+    passkeyId: string;
+    deviceName: string;
+    session?: CallingSession;
+    now: Date;
+  },
 ): Promise<PasskeySummary | null> {
   const { userId, passkeyId, now } = input;
   const deviceName = normaliseDeviceName(input.deviceName);
@@ -741,6 +771,11 @@ export async function renamePasskey(
   if (deviceName === null) throw new AuthInputError('deviceName');
   return guardedAuth('passkey_credential', 'update', () =>
     tx.transaction(async (inner) => {
+      // The user's row before the passkey's, the order every other step takes.
+      await lockUser(inner, userId);
+      if (input.session !== undefined) {
+        await requireLiveSession(inner, userId, input.session.id, now);
+      }
       const [renamed] = await inner
         .update(passkeyCredential)
         .set({
@@ -785,17 +820,24 @@ export async function renamePasskey(
  * Every user keeps at least one way to sign in (SC-10, decision D-56): a user
  * who has no password and no other live passkey cannot revoke their last one, and
  * it is refused. The user row is locked, so two revocations at once of the last
- * two passkeys cannot both pass the check.
+ * two passkeys cannot both pass the check. `session`, the session the call is made
+ * from, is read again under that lock (`requireLiveSession`), so a request let in
+ * before it ended revokes nothing.
  *
  * @throws AuthStateError `last-sign-in-method` when this is the user's last way
- * to sign in, `user-not-found` for an unknown or deleted user. Nothing is
- * written.
+ * to sign in, `user-not-found` for an unknown or deleted user, `session-ended`
+ * when `session` is no longer live. Nothing is written.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export function revokePasskey(
   tx: Tx,
-  input: { userId: string; passkeyId: string; now: Date },
+  input: {
+    userId: string;
+    passkeyId: string;
+    session?: CallingSession;
+    now: Date;
+  },
 ): Promise<boolean> {
   const { userId, passkeyId, now } = input;
   return guardedAuth('passkey_credential', 'update', () =>
@@ -803,6 +845,9 @@ export function revokePasskey(
     tx.transaction(async (inner) => {
       // FOR UPDATE: this ends the sessions the passkey opened (see `setPassword`).
       await lockUser(inner, userId, { strength: 'update' });
+      if (input.session !== undefined) {
+        await requireLiveSession(inner, userId, input.session.id, now);
+      }
       const [target] = await inner
         .select({ id: passkeyCredential.id })
         .from(passkeyCredential)

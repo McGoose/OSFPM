@@ -38,8 +38,10 @@ export type ApiTokenAccess = (typeof API_TOKEN_ACCESS)[number];
  * `membership-ended` is the owner's membership ending (the member removal of P-04b
  * writes it; until then a token whose membership is not active simply fails);
  * `admin-action` is the admin command `revoke-sessions --include-api-tokens` ending
- * the owner's tokens (P-09a2, decision D-81). The CHECK is built from this list, so
- * a new value needs a new migration.
+ * the owner's tokens (P-09a2, decision D-81); `recovery-used` is the owner signing in
+ * with a recovery code, and `password-changed` the owner's password being replaced
+ * (SEC-01a, SIGNIN-4). The CHECK is built from this list, so a new value needs a new
+ * migration.
  */
 export const API_TOKEN_REVOKE_REASONS = [
   'manual',
@@ -47,6 +49,8 @@ export const API_TOKEN_REVOKE_REASONS = [
   'access-reset',
   'membership-ended',
   'admin-action',
+  'recovery-used',
+  'password-changed',
 ] as const;
 /** One value of `API_TOKEN_REVOKE_REASONS`. */
 export type ApiTokenRevokeReason = (typeof API_TOKEN_REVOKE_REASONS)[number];
@@ -80,7 +84,8 @@ export type ApiTokenRevokeReason = (typeof API_TOKEN_REVOKE_REASONS)[number];
  * un-revoked: `revoked_at` and `revoke_reason` are set together; `revoked_by` is the
  * person who did it, required for a `manual` revocation (`api_token_manual_revoker_check`)
  * and NULL for the reasons the server acts on its own (`access-reset`, `membership-ended`,
- * `admin-action`), so the reason and the audit trail say why and who.
+ * `admin-action`, `recovery-used`, `password-changed`), so the reason and the audit trail
+ * say why and who.
  *
  * A security table: only `auth/api-tokens.ts` writes it, directly, and every change is
  * audited instead of change-logged (CLAUDE.md, Data rules). It is the third security

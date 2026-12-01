@@ -296,7 +296,7 @@ export const loginRoutes: FastifyPluginAsyncZod<LoginRoutesOptions> = (
       schema: {
         summary: 'Sign in with a recovery code',
         description:
-          'For a user who lost their password or their authenticator. A right code is used up and opens a session that may only set a new way to sign in: it answers `mustSecureAccount: true`, and any other route answers 403 `account-recovery-required` until the user sets a new password or confirms an authenticator app.',
+          'For a user who lost their password or their authenticator. A right code is used up, ends the user’s other sessions and their personal API tokens, and opens a session that may only set a new way to sign in: it answers `mustSecureAccount: true`, and any other route answers 403 `account-recovery-required` until the user sets a new password or confirms an authenticator app.',
         body: z.object({ email, code: recoveryCode }),
         response: {
           200: z.object({ user: meSchema, mustSecureAccount: z.literal(true) }),

@@ -1,9 +1,15 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { recoveryCode, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
+import { endApiTokensAfterSignInChange } from './api-tokens.js';
 import { AuthStateError } from './errors.js';
 import { findLoginUser } from './login-user.js';
-import { revokeUserSessions, type SessionUser } from './sessions.js';
+import {
+  requireLiveSession,
+  revokeUserSessions,
+  type CallingSession,
+  type SessionUser,
+} from './sessions.js';
 import {
   AUTH_AUDIT,
   guardedAuth,
@@ -41,21 +47,32 @@ export const RECOVERY_CODE_COUNT = 10;
  * row lock, so two requests at once leave one set of ten, not twenty. Audited
  * as `auth.recovery-codes-generated` with the count and no code.
  *
+ * `session` is the session the call is made from. When given, it is read again
+ * under the user lock (`requireLiveSession`), so a request let in before the
+ * session ended makes no codes. A system caller has none.
+ *
  * @throws AuthStateError `user-not-found` for an unknown or deleted user,
- * `installation-missing` before the installation row exists.
+ * `user-disabled` for a disabled one, `session-ended` when `session` is no longer
+ * live, `installation-missing` before the installation row exists.
  * @throws RecordWriteError when the database refuses a write; it carries the
  * SQLSTATE and constraint name only.
  */
 export function generateRecoveryCodes(
   tx: Tx,
   userId: string,
-  options: { now: Date; actor?: AuthActor },
+  options: { now: Date; actor?: AuthActor; session?: CallingSession },
 ): Promise<string[]> {
-  const { now } = options;
+  const { now, session } = options;
   return guardedAuth('recovery_code', 'insert', () =>
     // A savepoint: a failure leaves the old set in place and no event.
     tx.transaction(async (inner) => {
-      await lockUser(inner, userId);
+      const locked = await lockUser(inner, userId);
+      if (session !== undefined) {
+        await requireLiveSession(inner, userId, session.id, now);
+      }
+      if (locked.status === 'disabled') {
+        throw new AuthStateError('user-disabled');
+      }
       const origin = await serverId(inner);
       const codes = Array.from(
         { length: RECOVERY_CODE_COUNT },
@@ -165,8 +182,11 @@ export type RecoveryLoginResult =
  * `recovery-used` and, when there was any to end, one `auth.sessions-revoked`
  * event (`revokeUserSessions`): the person came in this way because they lost a
  * way to sign in, so a session that is not theirs may be live. It happens before
- * the session the route makes next, so that one is not ended, and a failed
- * attempt ends nothing.
+ * the session the route makes next, so that one is not ended. Every live personal
+ * API token of theirs ends too, with the same reason and one
+ * `auth.api-tokens-revoked` event when there was any
+ * (`endApiTokensAfterSignInChange`; SEC-01a, SIGNIN-4). A failed attempt ends
+ * nothing.
  *
  * A failure is audited as `auth.login-step-failed` with the method
  * `recovery` and a reason class, never the typed address or code. An unknown
@@ -229,6 +249,13 @@ export async function verifyRecoveryLogin(
         reason: 'recovery-used',
         now,
       });
+      // The tokens too: whoever read the codes or has the lost way in may have one.
+      await endApiTokensAfterSignInChange(
+        inner,
+        found.id,
+        'recovery-used',
+        now,
+      );
       return { ok: true, user: found };
     }),
   );

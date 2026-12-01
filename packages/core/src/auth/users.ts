@@ -31,15 +31,18 @@ const MAX_EMAIL_LENGTH = 320;
 /** The longest display name a new account takes. */
 const MAX_DISPLAY_NAME_LENGTH = 200;
 
-/** One `@` with something on each side and no space, which is what the database insists on, and no more. */
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+/**
+ * One `@` with something on each side and no space, which is what the database
+ * insists on, and no control character, which the database could not store or
+ * should not (SEC-01a, HTTP-7).
+ */
+const EMAIL_SHAPE = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
 
 /**
  * True when `email`, already normalised (`normaliseEmail`), is shaped like an
  * address a user can be created with: one `@` with something on each side, no
- * white space, at most 320 characters. A shape check only, as the database's own
- * (`user_email_normalised_check`), not a check that the address exists. Reads
- * nothing; anyone may call it.
+ * white space or control character, at most 320 characters. A shape check only,
+ * not a check that the address exists. Reads nothing; anyone may call it.
  */
 export function isEmailShaped(email: string): boolean {
   return email.length <= MAX_EMAIL_LENGTH && EMAIL_SHAPE.test(email);

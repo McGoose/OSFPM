@@ -33,7 +33,6 @@ import {
   apiToken,
   orgMembership,
   permission,
-  session,
   settingValue,
   user,
   type ApiTokenAccess,
@@ -62,9 +61,10 @@ import {
   TokenReadOnlyScopeError,
   type ApiTokenFailureReason,
 } from './api-token-errors.js';
-import { AuthInputError, AuthStateError } from './errors.js';
+import { AuthInputError } from './errors.js';
 import { uncoveredPermissions } from './escalation.js';
 import {
+  requireLiveSession,
   SESSION_DEFAULTS,
   SESSION_USER_COLUMNS,
   type SessionUser,
@@ -107,7 +107,8 @@ import { generateToken, hashToken } from './tokens.js';
  * organisation: a token is its owner's access, narrowed, and an owner who may no longer
  * make tokens has none to lend a script.
  *
- * Lock order (CLAUDE.md, Data rules): the counter, then the user row, then the token rows.
+ * Lock order (CLAUDE.md, Data rules): the counter, then the user row, then the session row
+ * (`requireLiveSession`, `FOR SHARE`), then the token rows.
  * Anything that writes a switch or reads one to decide on a token takes the organisation's
  * change counter first (`lockOrganisationChanges`): `setApiTokenSwitches` and
  * `createApiToken`. So a token being made and a switch being turned off queue on the
@@ -551,41 +552,6 @@ async function insertWithFreshToken(
 }
 
 /**
- * Refuses unless `sessionId` is a session of `userId` that is live at `now`: not
- * revoked and not past its idle or absolute end, as `validateSession` reads it. Called
- * with the person's user row held (`FOR KEY SHARE`), after any use of their admin reset
- * link has finished, so a session a reset revoked is seen as revoked: the statement runs
- * after the wait, and PostgreSQL reads what has been committed by then. The answer is the
- * same for a session that ended, one that is another person's, and one that is not there.
- *
- * @throws AuthStateError `session-ended`.
- */
-async function requireLiveSession(
-  tx: Tx,
-  userId: string,
-  sessionId: string,
-  now: Date,
-): Promise<void> {
-  if (typeof sessionId !== 'string' || !UUID_SHAPE.test(sessionId)) {
-    throw new AuthStateError('session-ended');
-  }
-  const [live] = await tx
-    .select({ id: session.id })
-    .from(session)
-    .where(
-      and(
-        eq(session.id, sessionId),
-        eq(session.userId, userId),
-        isNull(session.revokedAt),
-        gt(session.idleExpiresAt, now),
-        gt(session.absoluteExpiresAt, now),
-      ),
-    )
-    .limit(1);
-  if (live === undefined) throw new AuthStateError('session-ended');
-}
-
-/**
  * Makes a personal API token for the person asking, and returns it with the token, which
  * exists nowhere else: the caller shows it once. Needs `api:tokens` in the organisation,
  * and the organisation's switch for personal tokens on (`ApiTokensDisabledError`). The
@@ -648,8 +614,9 @@ export async function createApiToken(
       // Before the switches are read, so this cannot race a switch being turned off.
       await lockOrganisationChanges(inner, organisationId);
       // The person's row, after the counter and before anything of the token's
-      // (CLAUDE.md, Data rules). `useAccessReset` holds it `FOR UPDATE`, which this
-      // waits for, so what the session check reads next is what the reset left.
+      // (CLAUDE.md, Data rules). Every service that ends their sessions in bulk, a use
+      // of their reset link among them, holds it `FOR UPDATE`, which this waits for,
+      // so what the session check reads next is what that service left.
       await lockUser(inner, actor.userId, { strength: 'key-share' });
       await requireLiveSession(inner, actor.userId, actor.sessionId, now);
       const switches = await readApiTokenSwitches(inner, organisationId);
@@ -1005,9 +972,11 @@ async function revokeLiveTokens(
  * `useAccessReset`, in the same transaction and counted in its audit event), for the
  * admin command `revoke-sessions --include-api-tokens` (`admin-action`, recorded by
  * `revokeSessionsOfPerson` as one `auth.api-tokens-revoked` event; P-09a2, decision
- * D-81) and, when member management comes
- * (P-04b), for a membership that ends (`membership-ended`). A person whose access was
- * reset, or who left, must not keep a script that still works. Writes no audit event of
+ * D-81), for a recovery-code sign-in (`recovery-used`) and a replaced password
+ * (`password-changed`), both through `endApiTokensAfterSignInChange`, and, when member
+ * management comes (P-04b), for a membership that ends (`membership-ended`). A person
+ * whose access was reset, who changed how they sign in, or who left, must not keep a
+ * script that still works. Writes no audit event of
  * its own, and checks no permission: the caller has decided, and records the count.
  * Never touches a token that is already revoked or past its end. The caller holds the
  * person's user row `FOR UPDATE` (CLAUDE.md, Data rules), and the token rows are locked
@@ -1025,13 +994,53 @@ export function revokeApiTokensOfUser(
   userId: string,
   reason: Extract<
     ApiTokenRevokeReason,
-    'access-reset' | 'membership-ended' | 'admin-action'
+    | 'access-reset'
+    | 'membership-ended'
+    | 'admin-action'
+    | 'recovery-used'
+    | 'password-changed'
   >,
   now: Date,
 ): Promise<number> {
   return guardedAuth('api_token', 'update', () =>
     revokeLiveTokens(tx, eq(apiToken.userId, userId), reason, null, now),
   );
+}
+
+/**
+ * Ends every live token of a person who just changed how they sign in, a
+ * recovery-code sign-in (`recovery-used`) or a replaced password
+ * (`password-changed`), and, when it ended any, writes one `auth.api-tokens-revoked`
+ * event from that person with the reason and the count, and nothing that names a token
+ * (SEC-01a, SIGNIN-4): the way they came in, or the password they replaced, may be
+ * known to someone who made a token with it. Returns how many it ended. The caller
+ * holds the person's user row `FOR UPDATE` and has not taken a token row (CLAUDE.md,
+ * Data rules: lock order). Checks no permission.
+ *
+ * @throws RecordWriteError when the database refuses a write; it carries the SQLSTATE
+ * and constraint name only.
+ */
+export async function endApiTokensAfterSignInChange(
+  tx: Tx,
+  userId: string,
+  reason: Extract<ApiTokenRevokeReason, 'recovery-used' | 'password-changed'>,
+  now: Date,
+): Promise<number> {
+  const count = await revokeApiTokensOfUser(tx, userId, reason, now);
+  if (count > 0) {
+    await guardedAuth('audit_event', 'insert', () =>
+      recordAuthAudit(tx, {
+        category: AUTH_AUDIT.apiTokensRevoked,
+        action: 'revoke-all',
+        actor: { type: 'user', id: userId },
+        targetType: 'user',
+        targetId: userId,
+        details: { reason, count },
+        occurredAt: now,
+      }),
+    );
+  }
+  return count;
 }
 
 /**
