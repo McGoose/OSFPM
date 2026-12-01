@@ -83,17 +83,20 @@ Troubleshooting:
 
 ## Start the API
 
-Set exactly one database setting, and `OSFPM_PUBLIC_URL`, the URL you open the server at: the address alone, with no path, query or fragment. Keep it on your own machine until you have set up and secured it.
+Set exactly one database setting, `OSFPM_SECRET_KEY` and `OSFPM_PUBLIC_URL`, the URL you open the server at: the address alone, with no path, query or fragment. Keep it on your own machine until you have set up and secured it.
 
 ```sh
+# Make the secret key once, and keep it with your other secrets
+export OSFPM_SECRET_KEY="$(openssl rand -base64 32)"
+
 # Small install: PGlite, stored in a directory
 OSFPM_PUBLIC_URL=http://localhost:3000 OSFPM_DATA_DIR=./data pnpm --filter @osfpm/api start
 
-# Standard install: PostgreSQL (it also needs a key directory)
-OSFPM_PUBLIC_URL=https://osfpm.example.org DATABASE_URL=postgres://user:pass@host:5432/dbname OSFPM_KEYS_DIR=/var/lib/osfpm/keys pnpm --filter @osfpm/api start
+# Standard install: PostgreSQL
+OSFPM_PUBLIC_URL=https://osfpm.example.org DATABASE_URL=postgres://user:pass@host:5432/dbname pnpm --filter @osfpm/api start
 ```
 
-The server keeps its keys, which encrypt authenticator-app secrets and identify the server, in a key directory (`OSFPM_KEYS_DIR`, required with PostgreSQL; with PGlite it is `<OSFPM_DATA_DIR>/keys`): **back it up with the database**, because the server will not start without the keys its database expects. See "Server keys" in [packages/api/README.md](packages/api/README.md).
+Both need the server's **secret key**, which encrypts authenticator-app secrets: 32 random bytes in base64, given as `OSFPM_SECRET_KEY` (make one with `openssl rand -base64 32`) or, as a Docker secret, as `OSFPM_SECRET_KEY_FILE`. Keep a copy where you keep your backups: with a lost or wrong key the server still starts, but the people who set up an authenticator app sign in with a passkey or a recovery code and set it up again. See "Secret key" in [packages/api/README.md](packages/api/README.md).
 
 Then:
 
@@ -103,7 +106,7 @@ curl http://127.0.0.1:3000/api/v1/health
 
 The server applies pending migrations when it starts; set `OSFPM_AUTO_MIGRATE=false` to stop that.
 
-**Look after it.** `pnpm --filter @osfpm/api admin doctor` checks the installation, `info` says what it holds, and more commands rotate the data key, recover from a lost key directory, give a locked-out administrator a way back in, end sessions and run the cleanups: see "Admin command line" in [packages/api/README.md](packages/api/README.md). With PGlite the server must be stopped for every one of them.
+**Look after it.** `pnpm --filter @osfpm/api admin doctor` checks the installation, `info` says what it holds, and more commands give a locked-out administrator a way back in, end sessions and run the cleanups: see "Admin command line" in [packages/api/README.md](packages/api/README.md). With PGlite the server must be stopped for every one of them.
 
 **First run.** On a fresh install the server also prints a **setup code** to standard error, in a marked block outside the logs. It is one of the two secrets OSFPM prints (the other is the emergency access link of the admin command line), it works once, for 24 hours, and a restart prints a new one and revokes the old. Whoever enters it creates the first organisation and its administrator (`POST /api/v1/setup`, with `POST /api/v1/setup/check` to check the code first); until then every route but the health and meta routes answers 503 `setup-required`. See "First run" in [packages/api/README.md](packages/api/README.md). The settings, the routes and how to add one are in [packages/api/README.md](packages/api/README.md).
 

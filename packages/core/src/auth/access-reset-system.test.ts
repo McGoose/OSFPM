@@ -51,8 +51,6 @@ import {
 import { hashToken } from './tokens.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 /**
  * Reset links that the system issues (P-09a2, decision D-81): the emergency access of
  * the admin command line. Same table, same lock order and same use as a link an

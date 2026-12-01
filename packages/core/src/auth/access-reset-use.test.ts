@@ -45,8 +45,6 @@ import {
 } from './test-support.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 const T0 = new Date('2026-03-02T09:00:00.000Z');
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;

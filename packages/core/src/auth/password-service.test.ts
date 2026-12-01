@@ -38,8 +38,6 @@ import {
 import { LOGIN_THROTTLE, recordLoginFailure } from './throttle.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 // Counts every Argon2 derivation the services make, and still does the work:
 // the test asserts what ran, not a stand-in. `hashPassword` and
 // `verifyPassword` are the only two places the services derive a key.

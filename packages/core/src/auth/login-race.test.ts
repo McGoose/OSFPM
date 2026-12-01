@@ -23,8 +23,6 @@ import {
 import { LOGIN_THROTTLE, recordLoginFailure } from './throttle.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 /** The PostgreSQL target, when `DATABASE_URL` names a server. PGlite has one connection, so it cannot run this. */
 const postgres = testTargets.find((target) => target.name === 'postgres');
 

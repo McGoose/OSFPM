@@ -24,8 +24,6 @@ import { LOGIN_THROTTLE } from './throttle.js';
 import { newId } from '../db/ids.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 const T0 = new Date('2026-03-02T09:00:15.000Z');
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;

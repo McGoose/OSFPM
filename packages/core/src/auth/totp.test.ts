@@ -27,8 +27,6 @@ import {
 } from './totp.js';
 import { TEST_DATA_KEYS } from '../keys/test-support.js';
 
-/** The server keys of this test file, in a key directory that is deleted afterwards. */
-
 // An invented password, free of any word of the fixture addresses.
 const PASSWORD = 'harbour-warehouse-night-shoot';
 
