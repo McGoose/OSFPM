@@ -410,7 +410,7 @@ describe.each(testTargets)('using an admin reset link on $name', (target) => {
       const set = await setPassword(db(), {
         userId: locked.userId,
         newPassword: NEW_PASSWORD,
-        session: { id: created.session.id, scope: 'recovery' },
+        session: { id: created.session.id },
         now: new Date(now.getTime() + 2 * MINUTE),
       });
       expect(set).toEqual({ ok: true });

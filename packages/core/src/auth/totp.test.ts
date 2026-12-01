@@ -529,7 +529,7 @@ describe.each(testTargets)('TOTP on $name', (target) => {
       });
       const options = {
         userId,
-        session: { id: recovery.session.id, scope: 'recovery' as const },
+        session: { id: recovery.session.id },
         now: at(MINUTE),
       };
       await confirmTotp(db(), {

@@ -14,7 +14,6 @@ import {
   passkeyCredential,
   passwordCredential,
   user,
-  type SessionScope,
   type UserStatus,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
@@ -340,9 +339,9 @@ export type FinishPasskeyRegistrationResult =
  *
  * `session` is the session making the change. It is read again under the user
  * lock (`requireLiveSession`), so a request let in before it ended adds no passkey.
- * If it is a `recovery` session by then, whatever the caller passes in as its
- * scope, it becomes `full` (SC-10): the user has set a new way to sign in. Other
- * sessions stay: a passkey adds a way in, it does not remove one.
+ * If it is a `recovery` session by then, it becomes `full` (SC-10): the user has
+ * set a new way to sign in. Other sessions stay: a passkey adds a way in, it does
+ * not remove one.
  *
  * @throws AuthInputError `deviceName` when the name is too long, holds a control
  * character or is not text. Nothing is touched.
@@ -362,8 +361,8 @@ export async function finishPasskeyRegistration(
     /** What the browser's `navigator.credentials.create()` returned, as JSON. */
     response: RegistrationResponseJSON;
     deviceName?: string | null;
-    /** The session making the change: made full if it is a recovery one. Its scope is read, not taken from here. */
-    session?: { id: string; scope: SessionScope };
+    /** The session making the change: made full if it is a recovery one. */
+    session?: CallingSession;
     now: Date;
   },
 ): Promise<FinishPasskeyRegistrationResult> {

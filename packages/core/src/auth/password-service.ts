@@ -3,7 +3,6 @@ import {
   passwordCredential,
   totpCredential,
   user,
-  type SessionScope,
 } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
 import { endApiTokensAfterSignInChange } from './api-tokens.js';
@@ -19,6 +18,7 @@ import {
   promoteSession,
   requireLiveSession,
   revokeUserSessions,
+  type CallingSession,
   type SessionUser,
 } from './sessions.js';
 import {
@@ -298,8 +298,8 @@ export type SetPasswordResult =
  *
  * `session` is the session making the change. It is read again under the user
  * lock (`requireLiveSession`), and a request let in before it ended changes
- * nothing; the scope it has then is the one that counts, never the scope the
- * caller passes in. A system caller (first-run setup, an invite accept) has none.
+ * nothing; the scope it has then is the one that counts, and a caller cannot
+ * pass one. A system caller (first-run setup, an invite accept) has no session.
  *
  * On success the password is hashed with Argon2id from the normalised text,
  * `must_change` is cleared, every other session of the user is revoked (the
@@ -324,8 +324,8 @@ export function setPassword(
     userId: string;
     newPassword: string;
     currentPassword?: string;
-    /** The session making the change: kept, and made full if it is a recovery one. Its scope is read, not taken from here. */
-    session?: { id: string; scope: SessionScope };
+    /** The session making the change: kept, and made full if it is a recovery one. */
+    session?: CallingSession;
     now: Date;
   },
 ): Promise<SetPasswordResult> {

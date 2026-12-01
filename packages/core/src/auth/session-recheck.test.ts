@@ -30,6 +30,7 @@ import {
   requireLiveSession,
   revokeSession,
   revokeUserSessions,
+  type CallingSession,
 } from './sessions.js';
 import { lockUser } from './shared.js';
 import {
@@ -116,7 +117,7 @@ const cases: readonly Case[] = [
             userId,
             newPassword: NEW_PASSWORD,
             currentPassword: PASSWORD,
-            session: { id, scope: 'full' },
+            session: { id },
             now: NOW,
           }),
         done: ok,
@@ -153,7 +154,7 @@ const cases: readonly Case[] = [
           confirmTotp(tx, {
             userId,
             code: totpCodeAt(secret, NOW),
-            session: { id, scope: 'full' },
+            session: { id },
             now: NOW,
             dataKeys: serverKeys().dataKeys,
           }),
@@ -220,7 +221,7 @@ const cases: readonly Case[] = [
             relyingParty: RELYING_PARTY,
             challenge: started.challenge,
             response,
-            session: { id, scope: 'full' },
+            session: { id },
             now: NOW,
           }),
         done: ok,
@@ -341,7 +342,7 @@ describe.each(testTargets)(
       );
     });
 
-    describe('the scope the session has now decides, not what the caller says', () => {
+    describe('the scope the session has now decides what the change may do', () => {
       /** A person with a password, and a session whose stored scope is `scope`. */
       async function person(scope: 'full' | 'recovery') {
         const userId = await seedActiveUser(database);
@@ -353,12 +354,12 @@ describe.each(testTargets)(
         return { userId, id };
       }
 
-      it('asks a full session for the current password, though the caller calls it a recovery one', async () => {
+      it('asks a full session for the current password', async () => {
         const { userId, id } = await person('full');
         const result = await setPassword(db(), {
           userId,
           newPassword: NEW_PASSWORD,
-          session: { id, scope: 'recovery' },
+          session: { id },
           now: NOW,
         });
         expect(result).toEqual({
@@ -367,19 +368,19 @@ describe.each(testTargets)(
         });
       });
 
-      it('lets a recovery session set a password without one, and makes it full, though the caller calls it full', async () => {
+      it('lets a recovery session set a password without one, and makes it full', async () => {
         const { userId, id } = await person('recovery');
         const result = await setPassword(db(), {
           userId,
           newPassword: NEW_PASSWORD,
-          session: { id, scope: 'full' },
+          session: { id },
           now: NOW,
         });
         expect(result).toEqual({ ok: true });
         expect((await sessionRow(id)).scope).toBe('full');
       });
 
-      it('makes a recovery session full when its authenticator is confirmed, though the caller calls it full', async () => {
+      it('makes a recovery session full when its authenticator is confirmed', async () => {
         const { userId, id } = await person('recovery');
         const secret = await seedTotp(database, userId, {
           confirmed: false,
@@ -388,7 +389,7 @@ describe.each(testTargets)(
         const result = await confirmTotp(db(), {
           userId,
           code: totpCodeAt(secret, NOW),
-          session: { id, scope: 'full' },
+          session: { id },
           now: NOW,
           dataKeys: serverKeys().dataKeys,
         });
@@ -396,7 +397,7 @@ describe.each(testTargets)(
         expect((await sessionRow(id)).scope).toBe('full');
       });
 
-      it('makes a recovery session full when it adds a passkey, though the caller calls it full', async () => {
+      it('makes a recovery session full when it adds a passkey', async () => {
         const { userId, id } = await person('recovery');
         const started = await startPasskeyRegistration(db(), {
           userId,
@@ -409,7 +410,7 @@ describe.each(testTargets)(
           relyingParty: RELYING_PARTY,
           challenge: started.challenge,
           response: softwareAuthenticator().register(started.options),
-          session: { id, scope: 'full' },
+          session: { id },
           now: NOW,
         });
         expect(result).toMatchObject({ ok: true });
@@ -433,6 +434,28 @@ describe.each(testTargets)(
     });
   },
 );
+
+describe('what a caller may say about the calling session', () => {
+  // Held by `pnpm typecheck`: it fails here if one of these starts to accept a scope.
+  // The value is a variable, not a literal, because that is how a route would pass
+  // its whole session along by mistake.
+  it('is its id: a scope is a type error', () => {
+    type Finish = Parameters<typeof finishPasskeyRegistration>[1];
+    const held = { id: 'a-session', scope: 'full' as const };
+    // @ts-expect-error the shared type takes no scope
+    const shared: CallingSession = held;
+    // @ts-expect-error setPassword takes no scope
+    const password: Parameters<typeof setPassword>[1]['session'] = held;
+    // @ts-expect-error confirmTotp takes no scope
+    const confirm: Parameters<typeof confirmTotp>[1]['session'] = held;
+    // @ts-expect-error removeTotp takes no scope
+    const remove: Parameters<typeof removeTotp>[1]['session'] = held;
+    // @ts-expect-error finishPasskeyRegistration takes no scope
+    const finish: Finish['session'] = held;
+
+    expect([shared, password, confirm, remove, finish]).toHaveLength(5);
+  });
+});
 
 const postgres = testTargets.find((target) => target.name === 'postgres');
 

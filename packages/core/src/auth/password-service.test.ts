@@ -716,7 +716,7 @@ describe.each(testTargets)('password services on $name', (target) => {
         userId,
         newPassword: NEW_PASSWORD,
         currentPassword: PASSWORD,
-        session: { id: mine.session.id, scope: 'full' },
+        session: { id: mine.session.id },
         now: at(MINUTE),
       });
       expect(
@@ -746,7 +746,7 @@ describe.each(testTargets)('password services on $name', (target) => {
         await setPassword(db(), {
           userId,
           newPassword: NEW_PASSWORD,
-          session: { id: recovery.session.id, scope: 'recovery' },
+          session: { id: recovery.session.id },
           now: at(MINUTE),
         }),
       ).toEqual({ ok: true });
@@ -765,7 +765,7 @@ describe.each(testTargets)('password services on $name', (target) => {
         await setPassword(db(), {
           userId,
           newPassword: 'short',
-          session: { id: recovery.session.id, scope: 'recovery' },
+          session: { id: recovery.session.id },
           now: at(MINUTE),
         }),
       ).toEqual({ ok: false, reason: 'too-short' });

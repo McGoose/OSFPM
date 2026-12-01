@@ -357,7 +357,7 @@ describe.each(testTargets)('auth audit events on $name', (target) => {
     await setPassword(db(), {
       userId: securityId,
       newPassword: secondPassword,
-      session: { id: recovery.session.id, scope: 'recovery' },
+      session: { id: recovery.session.id },
       now: at(27 * MINUTE),
     });
     // Removed again, so the secret is in no table by the end.

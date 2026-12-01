@@ -99,7 +99,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
         userId: user.id,
         newPassword,
         ...(currentPassword === undefined ? {} : { currentPassword }),
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
       });
       if (!result.ok) {
@@ -188,7 +188,7 @@ export const accountRoutes: FastifyPluginAsyncZod = (app) => {
       const result = await confirmTotp(app.db.db, {
         userId: user.id,
         code: request.body.code,
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
         dataKeys: app.serverKeys.get().dataKeys,
       });

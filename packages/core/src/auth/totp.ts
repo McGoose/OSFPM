@@ -11,7 +11,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
-import { totpCredential, user, type SessionScope } from '../db/schema/index.js';
+import { totpCredential, user } from '../db/schema/index.js';
 import type { Tx } from '../db/write.js';
 import {
   ENCRYPTED_PREFIX,
@@ -368,11 +368,10 @@ export type ConfirmTotpResult =
  * step of that code is used up, so it cannot be used to sign in. A wrong code
  * changes nothing and writes nothing. `session` is the session making the change:
  * it is read again under the user lock (`requireLiveSession`), and if it is a
- * `recovery` one by then, whatever the caller passes in as its scope, it becomes
- * `full` (SC-10): the user has set a new way to sign in. Audited as
- * `auth.totp-confirmed`. Other sessions stay: the user added a factor, they did
- * not weaken one. A pending secret that cannot be opened with `dataKeys` is
- * answered as a wrong code, whatever the code is, and audited as
+ * `recovery` one by then it becomes `full` (SC-10): the user has set a new way to
+ * sign in. Audited as `auth.totp-confirmed`. Other sessions stay: the user added
+ * a factor, they did not weaken one. A pending secret that cannot be opened with
+ * `dataKeys` is answered as a wrong code, whatever the code is, and audited as
  * `auth.login-step-failed` with the reason `totp-undecryptable` and the purpose
  * `confirm`, as a sign-in audits it: the signed-in person is the actor and the
  * target, and no value is in it. Nothing else is written: the person starts again
@@ -390,7 +389,7 @@ export function confirmTotp(
   input: {
     userId: string;
     code: string;
-    session?: { id: string; scope: SessionScope };
+    session?: CallingSession;
     now: Date;
     dataKeys: DataKeyRing;
   },
@@ -505,7 +504,7 @@ export function removeTotp(
     userId: string;
     password: string;
     /** The session making the change: kept, while the others are revoked. */
-    session?: { id: string };
+    session?: CallingSession;
     now: Date;
   },
 ): Promise<RemoveTotpResult> {

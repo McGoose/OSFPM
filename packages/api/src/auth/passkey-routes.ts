@@ -163,7 +163,7 @@ export const passkeyRoutes: FastifyPluginAsyncZod<PasskeyRoutesOptions> = (
         challenge,
         response,
         ...(deviceName === undefined ? {} : { deviceName }),
-        session: { id: session.id, scope: session.scope },
+        session: { id: session.id },
         now: context.clock(),
       });
       // Returned by the core, not thrown, so its transaction committed and the

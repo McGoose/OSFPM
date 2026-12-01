@@ -153,7 +153,7 @@ describe.each(testTargets)('passkeys on $name', (target) => {
       tweaks?: RegistrationTweaks;
       now?: Date;
       deviceName?: string | null;
-      session?: { id: string; scope: 'full' | 'recovery' };
+      session?: { id: string };
     } = {},
   ) =>
     finishPasskeyRegistration(db(), {
@@ -636,7 +636,7 @@ describe.each(testTargets)('passkeys on $name', (target) => {
           started,
           softwareAuthenticator(),
           {
-            session: { id, scope: 'recovery' },
+            session: { id },
           },
         );
         expect(finished.ok).toBe(true);
@@ -660,7 +660,7 @@ describe.each(testTargets)('passkeys on $name', (target) => {
           started,
           softwareAuthenticator(),
           {
-            session: { id, scope: 'recovery' },
+            session: { id },
             tweaks: { origin: 'https://evil.example.test' },
           },
         );
@@ -682,7 +682,7 @@ describe.each(testTargets)('passkeys on $name', (target) => {
           started,
           softwareAuthenticator(),
           {
-            session: { id: created.session.id, scope: 'full' },
+            session: { id: created.session.id },
           },
         );
         expect(finished.ok).toBe(true);
@@ -699,7 +699,7 @@ describe.each(testTargets)('passkeys on $name', (target) => {
         const { id } = await recoverySession(userId);
         const started = await start(userId);
         await finish(userId, started, softwareAuthenticator(), {
-          session: { id, scope: 'recovery' },
+          session: { id },
         });
         const [row] = await db()
           .select({ revokedAt: session.revokedAt })

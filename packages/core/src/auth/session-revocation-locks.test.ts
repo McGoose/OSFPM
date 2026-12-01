@@ -175,7 +175,7 @@ describe.skipIf(postgres === undefined)(
                 userId,
                 newPassword: NEW_PASSWORD,
                 currentPassword: PASSWORD,
-                session: { id: keeps, scope: 'full' },
+                session: { id: keeps },
                 now: next(),
               }),
           };

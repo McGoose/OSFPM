@@ -146,11 +146,15 @@ const UUID_SHAPE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The session a request came in on, as a service that changes how a person signs in
- * is told it. Only the id counts: the service reads the session again itself
- * (`requireLiveSession`), so nothing the caller says about it is trusted.
+ * The session a request came in on, as a service is told it: its id and nothing
+ * else. The service reads the session again itself (`requireLiveSession`), so what
+ * the session may do is never taken from the caller. `scope` is `never` so that
+ * handing one over is a type error, also on an object that carries it along.
  */
-export type CallingSession = { readonly id: string };
+export type CallingSession = {
+  readonly id: string;
+  readonly scope?: never;
+};
 
 const addMs = (date: Date, ms: number) => new Date(date.getTime() + ms);
 const earlier = (a: Date, b: Date) => (a.getTime() <= b.getTime() ? a : b);
