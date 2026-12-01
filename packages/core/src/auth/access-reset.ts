@@ -1340,8 +1340,7 @@ async function runUse(
   // (SEC-01a, LINKS-1). Skip-locked: this holds a user row, so it waits for neither.
   // A link or invite being used at this very moment is skipped and still goes
   // through; that gap is accepted.
-  const invitesRevoked =
-    found.userId === '' ? await revokeInvitesMadeBy(tx, found.userId, now) : 0;
+  const invitesRevoked = await revokeInvitesMadeBy(tx, found.userId, now);
   const resetLinksRevoked = await revokeLinksMadeBy(tx, found.userId, now);
   const passwordCleared =
     (
