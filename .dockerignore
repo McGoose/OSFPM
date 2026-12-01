@@ -9,4 +9,7 @@
 .env
 .env.*
 !.env.example
+# Local data of a server run from the repository: its database and keys
+data/
+**/data/
 99_INTERNAL_ONLY
