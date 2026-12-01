@@ -1,11 +1,13 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../db/client.js';
 import {
+  loginChallenge,
   passkeyCredential,
   passwordCredential,
   recoveryCode,
   session,
+  totpCredential,
 } from '../db/schema/index.js';
 import {
   createMigratedDatabase,
@@ -456,6 +458,59 @@ describe.skipIf(postgres === undefined)(
 
     const raced = cases.filter(({ name }) =>
       ['generateRecoveryCodes', 'setPassword', 'renamePasskey'].includes(name),
+    );
+
+    /** Everything the person signs in with, in id order, so a change shows. */
+    async function credentialsOf(userId: string) {
+      const { db } = database;
+      return {
+        codes: await db
+          .select()
+          .from(recoveryCode)
+          .where(eq(recoveryCode.userId, userId))
+          .orderBy(asc(recoveryCode.id)),
+        password: await db
+          .select()
+          .from(passwordCredential)
+          .where(eq(passwordCredential.userId, userId)),
+        totp: await db
+          .select()
+          .from(totpCredential)
+          .where(eq(totpCredential.userId, userId)),
+        passkeys: await db
+          .select()
+          .from(passkeyCredential)
+          .where(eq(passkeyCredential.userId, userId))
+          .orderBy(asc(passkeyCredential.id)),
+        challenges: await db
+          .select()
+          .from(loginChallenge)
+          .where(eq(loginChallenge.userId, userId))
+          .orderBy(asc(loginChallenge.id)),
+      };
+    }
+
+    // Ending one session takes no user lock: the session row's own lock is what
+    // makes the credential service wait for it.
+    it.each(cases)(
+      '$name waits for a revoke of its own session alone, then refuses and writes nothing',
+      async ({ prepare }) => {
+        const { userId, run } = await prepare(database);
+        const id = await seedSession(database, userId);
+        const before = await credentialsOf(userId);
+
+        const outcomes = await interleave(
+          database.db,
+          (tx) => revokeSession(tx, id, { reason: 'user-revoked', now: NOW }),
+          (tx) => run(tx, id),
+        );
+
+        expect(outcomes[0].status).toBe('fulfilled');
+        expectSessionEnded(
+          outcomes[1].status === 'rejected' ? outcomes[1].reason : undefined,
+        );
+        expect(await credentialsOf(userId)).toEqual(before);
+      },
     );
 
     it.each(raced)(

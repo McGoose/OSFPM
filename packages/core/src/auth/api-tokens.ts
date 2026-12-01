@@ -107,7 +107,8 @@ import { generateToken, hashToken } from './tokens.js';
  * organisation: a token is its owner's access, narrowed, and an owner who may no longer
  * make tokens has none to lend a script.
  *
- * Lock order (CLAUDE.md, Data rules): the counter, then the user row, then the token rows.
+ * Lock order (CLAUDE.md, Data rules): the counter, then the user row, then the session row
+ * (`requireLiveSession`, `FOR SHARE`), then the token rows.
  * Anything that writes a switch or reads one to decide on a token takes the organisation's
  * change counter first (`lockOrganisationChanges`): `setApiTokenSwitches` and
  * `createApiToken`. So a token being made and a switch being turned off queue on the

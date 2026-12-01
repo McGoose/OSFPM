@@ -377,9 +377,14 @@ export async function validateSession(
  * arriving (SEC-01a, SIGNIN-1). So a service that changes how a person signs in, or
  * makes a token for them, calls this right after it has taken the person's user row
  * (`lockUser`). Every service that ends sessions in bulk holds that row `FOR UPDATE`,
- * so this waits for it and then reads what it left. The answer is the same for a
- * session that ended, one that is another person's and one that is not there. Takes
- * no lock of its own and checks no permission.
+ * so this waits for it and then reads what it left. The session row itself is read
+ * `FOR SHARE` and held until the transaction ends: ending one session (a sign-out,
+ * or ending it from the list) takes no user lock, so it either commits first and is
+ * seen here, or waits until this transaction is over. The session row comes after the
+ * user row in the lock order (CLAUDE.md, Data rules); a caller that changes this
+ * session itself (`promoteSession`, `revokePasskeySessions`) upgrades its own lock.
+ * The answer is the same for a session that ended, one that is another person's and
+ * one that is not there. Checks no permission.
  *
  * @throws AuthStateError `session-ended`.
  * @throws RecordWriteError when the database fails; it carries the SQLSTATE only.
@@ -406,7 +411,8 @@ export function requireLiveSession(
           gt(session.absoluteExpiresAt, now),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for('share');
     if (live === undefined) throw new AuthStateError('session-ended');
     return live.scope;
   });
