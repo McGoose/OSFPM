@@ -294,6 +294,17 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
     expect(close.summary.warn).toBe(0);
   });
 
+  it('says the database answers and names no driver: it can only be PostgreSQL (SIMPLIFY-1b)', async () => {
+    const result = await report();
+
+    expect(
+      result.checks.find((check) => check.id === 'database'),
+    ).toMatchObject({
+      status: 'ok',
+      reason: 'it answers',
+    });
+  });
+
   it('has no check of free disk space: on PostgreSQL the server keeps no folder of its own (SIMPLIFY-1b)', async () => {
     const result = await report();
 

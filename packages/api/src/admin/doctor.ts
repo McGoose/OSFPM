@@ -215,7 +215,8 @@ export async function runDoctor(
         session = await openAdminSession(config, context, 'doctor');
         record('database', {
           status: 'ok',
-          reason: `it answers (${config.database.driver})`,
+          // No driver: it can only be PostgreSQL (SIMPLIFY-1b).
+          reason: 'it answers',
         });
       } catch (error) {
         record('database', { status: 'fail', reason: describeFailure(error) });

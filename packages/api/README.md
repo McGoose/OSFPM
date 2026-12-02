@@ -265,7 +265,7 @@ Users: 5 active, 1 invited, 0 disabled, 0 deleted
 
 ```
 ok      configuration loads                                 the settings are valid
-ok      database reachable                                  it answers (postgres)
+ok      database reachable                                  it answers
 ok      migrations up to date                               43 applied, none pending
 warn    setup complete                                      first-run setup is not complete yet
 ok      the secret key opens every stored authenticator secret  12 stored, all open with the secret key
