@@ -13,7 +13,10 @@ import {
 import type { Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { permission } from '@osfpm/core/src/db/schema/index.js';
-import { createPgliteDatabase } from '@osfpm/core/src/db/test-support.js';
+import {
+  createPgliteDatabase,
+  testTargets,
+} from '@osfpm/core/src/db/test-support.js';
 import type { Config } from './config.js';
 import { SESSION_COOKIE } from './auth/cookie.js';
 import { describeStartupFailure, startServer } from './server.js';
@@ -507,6 +510,40 @@ describe('startServer', () => {
       await expect(
         first.database.db.execute('select 1'),
       ).resolves.toBeDefined();
+    } finally {
+      await first.stop();
+    }
+  });
+});
+
+/** The PostgreSQL target, when `DATABASE_URL` names a server. */
+const postgres = testTargets.find((target) => target.name === 'postgres');
+
+describe.skipIf(postgres === undefined)('startServer on PostgreSQL', () => {
+  it('closes the pool it opened itself and rethrows when the port cannot be bound', async () => {
+    const first = await startServer(config, {
+      ...inMemory(),
+      signals: new EventEmitter(),
+      ...quiet,
+    });
+    await first.ready;
+    const address = first.app.server.address() as { port: number };
+    try {
+      const before = opened.length;
+      // A database of its own, from the settings, as in production. The pool
+      // connects only when it is used, and the listen fails before anything is.
+      await expect(
+        startServer(
+          {
+            ...config,
+            database: { driver: 'postgres', url: process.env.DATABASE_URL! },
+            port: address.port,
+          },
+          { signals: new EventEmitter() },
+        ),
+      ).rejects.toThrow();
+      expect(opened).toHaveLength(before + 1);
+      await expect(opened.at(-1)!.db.execute('select 1')).rejects.toThrow();
     } finally {
       await first.stop();
     }

@@ -50,7 +50,8 @@ function resolvedBy(modules: readonly string[]): {
     {
       cwd: API,
       encoding: 'utf8',
-      timeout: 60_000,
+      // Under the test's own limit (30 seconds), so a hang shows the child's output.
+      timeout: 25_000,
       // Nothing of the machine's settings: importing must not need any.
       env: { PATH: process.env.PATH ?? '' },
     },
