@@ -11,9 +11,10 @@ import {
  * `GET /meta`: what this server is. The product name (`OSFPM`), the name and
  * version of the API package, the API version, and whether first-run setup is
  * still to do (`setupRequired`, so a client knows to show its setup screen). It
- * names no database: the server runs on PostgreSQL only (SIMPLIFY-1b). It answers before
- * setup is complete (`availableBeforeSetup`), for that reason. Nothing secret and
- * nothing about the install: no host names, no paths, no connection details, no key.
+ * answers before setup is complete (`availableBeforeSetup`), for that reason. It
+ * names no database: the server runs on PostgreSQL only (SIMPLIFY-1b). Nothing
+ * secret and nothing about the install: no host names, no paths, no connection
+ * details, no key.
  *
  * It accepts a personal API token (`tokenAccess: 'read'`): it answers the same with or
  * without one, but a token that is sent is checked, so a script can find out cheaply
