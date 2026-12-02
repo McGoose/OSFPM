@@ -10,9 +10,10 @@ import {
   markSetupComplete,
   seedActiveUser,
 } from '@osfpm/core/src/auth/test-support.js';
-import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
+import type { Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { permission } from '@osfpm/core/src/db/schema/index.js';
+import { createPgliteDatabase } from '@osfpm/core/src/db/test-support.js';
 import type { Config } from './config.js';
 import { SESSION_COOKIE } from './auth/cookie.js';
 import { describeStartupFailure, startServer } from './server.js';
@@ -57,7 +58,7 @@ const config: Config = {
 };
 
 /** The test-only start option: a fresh in-memory PGlite database for one server. */
-const inMemory = () => ({ testDatabase: createDatabase({ driver: 'pglite' }) });
+const inMemory = () => ({ testDatabase: createPgliteDatabase() });
 
 /**
  * Where the setup code goes in these tests: nowhere. A server that starts with
@@ -204,7 +205,7 @@ describe('startServer', () => {
   });
 
   it('starts on a test database it is given and opens nothing itself: no pool, and no connection for the in-use lock', async () => {
-    const testDatabase = createDatabase({ driver: 'pglite' });
+    const testDatabase = createPgliteDatabase();
     const before = opened.length;
     const server = await startServer(config, {
       testDatabase,
@@ -494,7 +495,7 @@ describe('startServer', () => {
     await first.ready;
     const address = first.app.server.address() as { port: number };
     try {
-      const failed = createDatabase({ driver: 'pglite' });
+      const failed = createPgliteDatabase();
       await expect(
         startServer(
           { ...config, port: address.port },

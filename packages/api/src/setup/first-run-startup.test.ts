@@ -11,7 +11,6 @@ import {
   markSetupComplete,
 } from '@osfpm/core/src/auth/test-support.js';
 import { normaliseHumanCode } from '@osfpm/core/src/auth/tokens.js';
-import { createDatabase } from '@osfpm/core/src/db/client.js';
 import {
   auditEvent,
   installation,
@@ -19,6 +18,7 @@ import {
   setupCode,
 } from '@osfpm/core/src/db/schema/index.js';
 import {
+  createPgliteDatabase,
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
@@ -349,7 +349,7 @@ describe('startServer', () => {
     const written: string[] = [];
     const lines: string[] = [];
     const server = await startServer(config, {
-      testDatabase: createDatabase({ driver: 'pglite' }),
+      testDatabase: createPgliteDatabase(),
       signals: new EventEmitter(),
       stderr: { write: (text) => void written.push(text) },
       logStream: { write: (line) => void lines.push(line) },

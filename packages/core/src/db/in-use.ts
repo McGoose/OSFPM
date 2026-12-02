@@ -170,7 +170,7 @@ export type InUseMarker = {
  * only.
  */
 export function markDatabaseInUse(
-  config: Extract<DbConfig, { readonly driver: 'postgres' }>,
+  config: DbConfig,
   role: InUseRole,
   options: { readonly onLost?: (error: Error) => void } = {},
 ): InUseMarker {

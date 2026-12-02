@@ -11,10 +11,11 @@ import {
   storedTotpSecret,
   totpCodeAt,
 } from '@osfpm/core/src/auth/test-support.js';
-import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
+import type { Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { auditEvent } from '@osfpm/core/src/db/schema/index.js';
 import {
+  createPgliteDatabase,
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
@@ -276,7 +277,7 @@ describe('a server started with the wrong secret key', () => {
     };
     let person: { userId: string; email: string; secret: string } | undefined;
     const server = await startServer(config, {
-      testDatabase: createDatabase({ driver: 'pglite' }),
+      testDatabase: createPgliteDatabase(),
       signals: new EventEmitter(),
       logStream: { write: (line) => void lines.push(line) },
       startupSteps: {

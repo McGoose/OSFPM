@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events';
+import { PGlite } from '@electric-sql/pglite';
+import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
-import { guardTeardown } from './test-support.js';
+import { createPgliteDatabase, guardTeardown } from './test-support.js';
 
 /** The error PostgreSQL sends to a connection that `drop database ... with (force)` closes. */
 const shutdown = () =>
@@ -43,5 +45,34 @@ describe('guardTeardown', () => {
     expect(() => client.emit('error', shutdown())).not.toThrow();
     expect(() => client.emit('error', new Error('boom'))).toThrow('boom');
     await pool.end();
+  });
+});
+
+/** PGlite, the test database: opened here, never by `createDatabase` (SIMPLIFY-1b). */
+describe('createPgliteDatabase', () => {
+  it('opens an in-memory database, and close ends it', async () => {
+    const database = createPgliteDatabase();
+
+    expect(database.driver).toBe('pglite');
+    const result = await database.db.execute(sql`select 1 as one`);
+    expect(result.rows[0]).toEqual({ one: 1 });
+
+    await database.close();
+    await expect(database.db.execute(sql`select 1`)).rejects.toThrow();
+  });
+
+  it('opens one over a client the test made, and close closes that client', async () => {
+    const client = new PGlite();
+    await client.exec('create table kept (id int)');
+
+    const database = createPgliteDatabase(client);
+
+    // The same client, so what the test made is there.
+    const result = await database.db.execute(
+      sql`select count(*)::int as tables from information_schema.tables where table_name = 'kept'`,
+    );
+    expect(result.rows[0]).toEqual({ tables: 1 });
+    await database.close();
+    expect(client.closed).toBe(true);
   });
 });

@@ -7,6 +7,7 @@ import {
   type SchemaDb,
 } from '@osfpm/core/src/db/client.js';
 import {
+  createPgliteDatabase,
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
@@ -26,14 +27,14 @@ const packageJson = JSON.parse(
 ) as { name: string; version: string };
 
 /**
- * A database handle of this target's kind that was opened with the core's
- * `createDatabase` and then closed. It creates nothing on the server, so
+ * A database handle of this target's kind that was opened (PostgreSQL with the
+ * core's `createDatabase`, PGlite with `createPgliteDatabase`) and then closed. It creates nothing on the server, so
  * nothing is left to drop.
  */
 async function closedDatabase(target: TestTarget) {
   const database =
     target.name === 'pglite'
-      ? createDatabase({ driver: 'pglite' })
+      ? createPgliteDatabase()
       : createDatabase({
           driver: 'postgres',
           url: process.env.DATABASE_URL!,
