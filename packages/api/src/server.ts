@@ -3,7 +3,6 @@ import { pathToFileURL } from 'node:url';
 import { PermissionSyncError } from '@osfpm/core/src/access/permission-sync.js';
 import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import {
-  DatabaseInUseError,
   markDatabaseInUse,
   testDatabaseMarker,
 } from '@osfpm/core/src/db/in-use.js';
@@ -270,16 +269,14 @@ export async function startServer(
 
 /**
  * What the command-line entry prints when start-up fails, in `startServer` or
- * in the `ready` it returns. A
- * `PermissionSyncError` prints its own message and no stack: it names the
- * permission and the roles to fix, and holds no values. So does a
- * `DatabaseInUseError`, whose message is fixed text. Anything else prints
- * the error's class name and system code only, because driver messages can
- * hold connection details and SQL.
+ * in the `ready` it returns. A `PermissionSyncError` prints its own message and no
+ * stack: it names the permission and the roles to fix, and holds no values. Anything
+ * else prints the error's class name and system code only, because driver messages
+ * can hold connection details and SQL. A `DatabaseInUseError` never gets here:
+ * start-up waits while an admin command holds the database (see `runStartup`).
  */
 export function describeStartupFailure(error: unknown): string {
   if (error instanceof PermissionSyncError) return error.message;
-  if (error instanceof DatabaseInUseError) return error.message;
   const code = (error as { code?: unknown } | null)?.code;
   return `The server could not start: ${errorClassName(error)}${typeof code === 'string' ? ` (${code})` : ''}`;
 }
