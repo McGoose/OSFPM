@@ -8,10 +8,15 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
+import {
+  drizzle as drizzlePglite,
+  type PgliteDatabase,
+} from 'drizzle-orm/pglite';
 import pg from 'pg';
-import { createDatabase, type Database, type SchemaDb } from './client.js';
+import type { Database, SchemaDb } from './client.js';
 import { IN_USE_LOCK_KEY, MIGRATIONS_FOLDER, migrate } from './migrate.js';
 import * as schema from './schema/index.js';
 import type { Tx } from './write.js';
@@ -61,10 +66,32 @@ export function guardTeardown(pool: pg.Pool): () => void {
   };
 }
 
+/** A PGlite handle, the test database. `close` also closes a `client` the test passed in. */
+export type PgliteDb = {
+  readonly driver: 'pglite';
+  readonly db: PgliteDatabase<typeof schema>;
+  readonly close: () => Promise<void>;
+};
+
+/**
+ * Opens a PGlite database for a test: in memory, or over a `client` the test made. It
+ * runs no migrations (see `createMigratedDatabase`). PGlite is the test database only
+ * (SIMPLIFY-1b): the server and the admin command line open PostgreSQL with the core's
+ * `createDatabase`, and `@electric-sql/pglite` is a development dependency, which is
+ * why this lives here and not in `client.ts`.
+ */
+export function createPgliteDatabase(client: PGlite = new PGlite()): PgliteDb {
+  return {
+    driver: 'pglite',
+    db: drizzlePglite({ client, schema }),
+    close: () => client.close(),
+  };
+}
+
 const pgliteTarget: TestTarget = {
   name: 'pglite',
   create: () => {
-    const database = createDatabase({ driver: 'pglite' });
+    const database = createPgliteDatabase();
     return Promise.resolve({ database, cleanup: () => database.close() });
   },
 };
@@ -187,12 +214,15 @@ export async function failureOf(action: () => PromiseLike<unknown>) {
  * How many sessions of the test database hold the in-use advisory lock
  * (`IN_USE_LOCK_KEY`), shared or exclusive: the servers and the command that are
  * running against it. PostgreSQL only. The API's tests call this, because they
- * have no `sql` of their own.
+ * have no `sql` of their own. `pg_locks` covers the whole server, so only this
+ * database's locks are counted: test files run side by side, and a developer's own
+ * server may hold its lock on the same PostgreSQL (CLAUDE.md, Workflow).
  */
 export async function inUseHolders(db: SchemaDb): Promise<number> {
   const result = (await db.execute(
     sql`select count(*)::int as held from pg_locks
         where locktype = 'advisory'
+          and database = (select oid from pg_database where datname = current_database())
           and ((classid::bigint << 32) | objid::bigint) = ${IN_USE_LOCK_KEY}::bigint`,
   )) as { rows: { held: number }[] };
   return Number(result.rows[0]!.held);
@@ -202,17 +232,34 @@ export async function inUseHolders(db: SchemaDb): Promise<number> {
  * Ends every session of the test database that holds the in-use advisory lock
  * (`pg_terminate_backend`), as a restart of the database would, and answers how many
  * it ended. PostgreSQL only. The API's tests call this, because they have no `sql`
- * of their own.
+ * of their own. Only this database's: another file's server, or a developer's, on
+ * the same PostgreSQL is never ended (see `inUseHolders`).
  */
 export async function endInUseHolders(db: SchemaDb): Promise<number> {
   const result = (await db.execute(
     sql`select count(*)::int as ended from (
           select pg_terminate_backend(pid) from pg_locks
           where locktype = 'advisory'
+            and database = (select oid from pg_database where datname = current_database())
             and ((classid::bigint << 32) | objid::bigint) = ${IN_USE_LOCK_KEY}::bigint
         ) ended`,
   )) as { rows: { ended: number }[] };
   return Number(result.rows[0]!.ended);
+}
+
+/**
+ * Whether the server of the test database has a database called `name`, for a test
+ * that shows a command made none. PostgreSQL only. The API's tests call this, because
+ * they have no `sql` of their own.
+ */
+export async function databaseExists(
+  db: SchemaDb,
+  name: string,
+): Promise<boolean> {
+  const result = (await db.execute(
+    sql`select count(*)::int as found from pg_database where datname = ${name}`,
+  )) as { rows: { found: number }[] };
+  return Number(result.rows[0]!.found) === 1;
 }
 
 /** SQLSTATE codes tests expect from `failureOf`. */

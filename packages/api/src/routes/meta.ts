@@ -9,11 +9,12 @@ import {
 
 /**
  * `GET /meta`: what this server is. The product name (`OSFPM`), the name and
- * version of the API package, the API version, the kind of database
- * (`postgresql` or `pglite`), and whether first-run setup is still to do
- * (`setupRequired`, so a client knows to show its setup screen). It answers before
- * setup is complete (`availableBeforeSetup`), for that reason. Nothing secret and
- * nothing about the install: no host names, no paths, no connection details, no key.
+ * version of the API package, the API version, and whether first-run setup is
+ * still to do (`setupRequired`, so a client knows to show its setup screen). It
+ * answers before setup is complete (`availableBeforeSetup`), for that reason. It
+ * names no database: the server runs on PostgreSQL only (SIMPLIFY-1b). Nothing
+ * secret and nothing about the install: no host names, no paths, no connection
+ * details, no key.
  *
  * It accepts a personal API token (`tokenAccess: 'read'`): it answers the same with or
  * without one, but a token that is sent is checked, so a script can find out cheaply
@@ -38,7 +39,6 @@ export const metaRoutes: FastifyPluginAsyncZod = (app) => {
             package: z.string().describe('The name of the API package.'),
             version: z.string().describe('The version of the API package.'),
             apiVersion: z.literal(API_VERSION),
-            database: z.enum(['postgresql', 'pglite']),
             setupRequired: z
               .boolean()
               .describe(
@@ -53,10 +53,6 @@ export const metaRoutes: FastifyPluginAsyncZod = (app) => {
       package: PACKAGE_NAME,
       version: PACKAGE_VERSION,
       apiVersion: API_VERSION,
-      database:
-        app.db.driver === 'postgres'
-          ? ('postgresql' as const)
-          : ('pglite' as const),
       setupRequired: !(await app.setup.isComplete()),
     }),
   );

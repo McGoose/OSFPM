@@ -18,6 +18,7 @@ import {
   setupCode,
 } from '@osfpm/core/src/db/schema/index.js';
 import {
+  createPgliteDatabase,
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
@@ -330,7 +331,11 @@ describe('setupCodeBlock', () => {
 
 describe('startServer', () => {
   const config: Config = {
-    database: { driver: 'pglite', dataDir: 'memory://' },
+    database: {
+      driver: 'postgres',
+      // Never opened: the server is given an in-memory test database.
+      url: 'postgres://osfpm:never-opened@127.0.0.1:1/osfpm',
+    },
     dataKeys: TEST_DATA_KEYS,
     host: '127.0.0.1',
     port: 0,
@@ -344,6 +349,7 @@ describe('startServer', () => {
     const written: string[] = [];
     const lines: string[] = [];
     const server = await startServer(config, {
+      testDatabase: createPgliteDatabase(),
       signals: new EventEmitter(),
       stderr: { write: (text) => void written.push(text) },
       logStream: { write: (line) => void lines.push(line) },

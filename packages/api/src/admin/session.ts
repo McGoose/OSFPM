@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { AdminCommand } from '@osfpm/core/src/auth/admin-report.js';
 import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import {
@@ -39,13 +37,6 @@ export type AdminContext = {
    * it. The in-use marker is still taken, and still released, around it.
    */
   readonly database?: Database;
-  /**
-   * The share of the disk holding `path` that is free, in percent, or null when it
-   * cannot be read. Only tests pass it, because the free space of the machine they
-   * run on decides nothing about the code; `doctor` asks the system's own
-   * (`fs.statfsSync`) by default.
-   */
-  readonly freeSpace?: (path: string) => number | null;
 };
 
 /**
@@ -94,21 +85,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/** True when the data directory setting names a folder PGlite would use, as opposed to `memory://`. */
-function isFolder(dataDir: string): boolean {
-  return !/^[a-z][a-z0-9+.-]*:\/\//i.test(dataDir);
-}
-
 /**
  * How a command uses the database, as the role it marks the database in use with
  * (decisions D-64 and D-81). The three that only write rows a running server writes
  * too, under the same locks (`emergency-access`, `revoke-sessions`, `run-cleanups`),
  * are `online-command`; `info` and `doctor` only read, so they are
- * `read-only-command`. Those two roles take no lock on PostgreSQL, so they run beside
- * servers. On PGlite every role takes the lock file, because two processes never open
- * one data directory. No command is an `offline-command` since SIMPLIFY-1a took the key
- * commands away; the role stays for a future command that needs every server stopped
- * (a restore), by the maintainer's decision.
+ * `read-only-command`. Those two roles take no lock, so they run beside servers. No
+ * command is an `offline-command` since SIMPLIFY-1a took the key commands away; the
+ * role stays for a future command that needs every server stopped (a restore), by the
+ * maintainer's decision.
  *
  * `openAdminSession` asks here for the command it is given, so no caller chooses a
  * role. The switch has no default, so a command added to `ADMIN_COMMANDS` does not
@@ -129,15 +114,12 @@ export function roleOf(command: AdminCommand): InUseRole {
 /**
  * Opens the database of `config` for `command` and marks it as in use with that
  * command's role (`roleOf`, `markDatabaseInUse`): an `offline-command` takes the
- * exclusive lock on PostgreSQL and refuses at once if a server holds it; an
- * `online-command` and a `read-only-command` take none there; on PGlite every role
- * takes the lock file, because two processes must never open one data directory. It
- * takes the command and not a role, so no caller can choose how it marks the database
- * (decisions D-64 and D-81). The command line never makes a database: a PGlite
- * directory with no database in it is refused, so a mistyped path does not make an
- * empty one. It asks the database the time, which is also the check that it answers.
+ * exclusive lock and refuses at once if a server holds it; an `online-command` and a
+ * `read-only-command` take none. It takes the command and not a role, so no caller can
+ * choose how it marks the database (decisions D-64 and D-81). The command line never
+ * makes a database: one that the settings name and that does not exist is an error of
+ * the driver. It asks the database the time, which is also the check that it answers.
  *
- * @throws AdminRefusal when a PGlite directory holds no database.
  * @throws DatabaseInUseError when another process has the database.
  * @throws Error as the driver gives it when the database cannot be reached; the
  * caller prints `describeFailure`, never the message.
@@ -147,19 +129,8 @@ export async function openAdminSession(
   context: AdminContext,
   command: AdminCommand,
 ): Promise<AdminSession> {
-  const target = config.database;
-  if (
-    target.driver === 'pglite' &&
-    context.database === undefined &&
-    isFolder(target.dataDir) &&
-    !existsSync(join(target.dataDir, 'PG_VERSION'))
-  ) {
-    throw new AdminRefusal(
-      'No database was found in OSFPM_DATA_DIR. Start the server once to make it, then run the command again.',
-    );
-  }
-  const marker = markDatabaseInUse(target, roleOf(command));
-  const database = context.database ?? createDatabase(target);
+  const marker = markDatabaseInUse(config.database, roleOf(command));
+  const database = context.database ?? createDatabase(config.database);
   let closed = false;
   const close = async () => {
     if (closed) return;

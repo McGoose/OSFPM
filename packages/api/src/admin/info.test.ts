@@ -54,7 +54,7 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
   /** Runs a command with more settings: another secret key, say. */
   const runWith = (environment: Record<string, string>, ...argv: string[]) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name, environment),
+      env: adminEnvironment(environment),
       database,
       now: () => T0,
     });
@@ -88,7 +88,6 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     const lines = stdout.trimEnd().split('\n');
     expect(lines[0]).toBe(`OSFPM ${PACKAGE_VERSION}`);
     expect(lines).toContain(`Installation id: ${installationId}`);
-    expect(lines).toContain(`Database: ${target.name}`);
     expect(lines).toContain(`Setup: complete since ${T0.toISOString()}`);
     // No identity key and no key files: the server has neither any more.
     expect(stdout).not.toMatch(/identity|key file/i);
@@ -104,6 +103,18 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
     );
   });
 
+  it('names no database driver, in text or in JSON: it can only be PostgreSQL (SIMPLIFY-1b)', async () => {
+    const text = await run('info');
+    const json = await run('info', '--json');
+
+    expect(text.code).toBe(0);
+    expect(text.stdout).not.toMatch(/^Database:/m);
+    expect(text.stdout).not.toMatch(/pglite|postgres/i);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).not.toHaveProperty('database');
+    expect(json.stdout).not.toMatch(/driver|pglite|postgres/i);
+  });
+
   it('prints the same facts as JSON with --json, in a shape that does not change', async () => {
     await populate();
 
@@ -117,7 +128,6 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       'product',
       'version',
       'installationId',
-      'database',
       'migrations',
       'setup',
       'totpSecrets',
@@ -132,7 +142,6 @@ describe.each(testTargets)('the admin command info on $name', (target) => {
       product: 'OSFPM',
       version: PACKAGE_VERSION,
       installationId,
-      database: { driver: target.name },
       setup: { complete: true, completedAt: T0.toISOString() },
       totpSecrets: { stored: 4, unopenable: 2 },
       organisations: 1,
@@ -277,7 +286,7 @@ describe.each(testTargets)(
 
     it('refuses info, tells the operator to start the server, and writes nothing', async () => {
       const { code, stdout, stderr } = await runCommand(['info'], {
-        env: adminEnvironment(target.name),
+        env: adminEnvironment(),
         database,
         now: () => T0,
       });

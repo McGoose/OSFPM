@@ -61,7 +61,7 @@ describe.each(testTargets)('the run-cleanups command on $name', (target) => {
   const db = () => database.db;
   const run = () =>
     runCommand(['run-cleanups'], {
-      env: adminEnvironment(target.name),
+      env: adminEnvironment(),
       database,
       now: () => NOW,
     });

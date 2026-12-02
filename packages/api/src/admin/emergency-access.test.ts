@@ -94,7 +94,7 @@ describe.each(testTargets)(
       `10.31.${Math.floor(addresses / 250)}.${(addresses++ % 250) + 1}`;
 
     /** The settings of every run: the server's own variables, with the test app's origin. */
-    const env = () => adminEnvironment(target.name);
+    const env = () => adminEnvironment();
 
     /** Runs the command line over the test database, and keeps what it printed for the scans. */
     async function run(argv: string[], now?: Date) {

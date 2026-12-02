@@ -15,6 +15,7 @@ import type { Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { auditEvent } from '@osfpm/core/src/db/schema/index.js';
 import {
+  createPgliteDatabase,
   testTargets,
   type TestTarget,
 } from '@osfpm/core/src/db/test-support.js';
@@ -261,7 +262,11 @@ describe('a server started with the wrong secret key', () => {
   it('starts, warns once, and answers a sign-in with that authenticator as a wrong code, with the reason totp-undecryptable', async () => {
     const lines: string[] = [];
     const config: Config = {
-      database: { driver: 'pglite', dataDir: 'memory://' },
+      database: {
+        driver: 'postgres',
+        // Never opened: the server is given an in-memory test database.
+        url: 'postgres://osfpm:never-opened@127.0.0.1:1/osfpm',
+      },
       dataKeys: TEST_DATA_KEYS,
       host: '127.0.0.1',
       port: 0,
@@ -272,6 +277,7 @@ describe('a server started with the wrong secret key', () => {
     };
     let person: { userId: string; email: string; secret: string } | undefined;
     const server = await startServer(config, {
+      testDatabase: createPgliteDatabase(),
       signals: new EventEmitter(),
       logStream: { write: (line) => void lines.push(line) },
       startupSteps: {

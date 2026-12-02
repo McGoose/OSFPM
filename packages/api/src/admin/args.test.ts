@@ -98,6 +98,12 @@ describe('the exit codes of the admin command line', () => {
     );
   });
 
+  it('names PostgreSQL’s setting only, and no rule for PGlite: every command may run beside a server (SIMPLIFY-1b)', () => {
+    expect(USAGE).toContain('DATABASE_URL');
+    expect(USAGE).not.toMatch(/PGlite|OSFPM_DATA_DIR|data directory/i);
+    expect(USAGE).not.toMatch(/server must be stopped|stop it/i);
+  });
+
   it('is 1 when the settings are not valid, with the server’s own message, which names variables and no value', async () => {
     const run = await runCommand(['info'], {
       env: {
@@ -111,9 +117,10 @@ describe('the exit codes of the admin command line', () => {
     expect(run.stdout).toBe('');
     expect(run.stderr).toContain('Invalid configuration:');
     expect(run.stderr).toContain(
-      'DATABASE_URL and OSFPM_DATA_DIR are both set: set exactly one',
+      'OSFPM_DATA_DIR is no longer supported: OSFPM runs on PostgreSQL. Set DATABASE_URL.',
     );
     expect(run.stderr).toContain('OSFPM_PUBLIC_URL: is required');
     expect(run.stderr).not.toContain('not-a-real-password-4711');
+    expect(run.stderr).not.toContain('./data');
   });
 });

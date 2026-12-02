@@ -26,23 +26,20 @@ export const DATABASE_URL_PARTS = [
 ];
 
 /**
- * The environment of a command run: the server's own variables. With PostgreSQL it
- * carries `FAKE_DATABASE_URL`, which is never opened because the test gives the
- * command a database of its own; with PGlite, an in-memory data directory. The
- * secret key is the test key unless `extra` says otherwise. A new object every time:
- * `loadConfig` deletes the secret key variables from the one it is given, so a test
- * that runs two commands needs two environments.
+ * The environment of a command run: the server's own variables. It carries
+ * `FAKE_DATABASE_URL`, on every test database, PGlite too: the settings are
+ * PostgreSQL's alone, and the address is never opened because the test gives the
+ * command a database of its own. The secret key is the test key unless `extra` says
+ * otherwise. A new object every time: `loadConfig` deletes the secret key variables
+ * from the one it is given, so a test that runs two commands needs two environments.
  */
 export function adminEnvironment(
-  driver: 'postgres' | 'pglite',
   extra: Record<string, string> = {},
 ): Record<string, string> {
   return {
     OSFPM_PUBLIC_URL: 'https://osfpm.example.test',
     OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
-    ...(driver === 'postgres'
-      ? { DATABASE_URL: FAKE_DATABASE_URL }
-      : { OSFPM_DATA_DIR: 'memory://' }),
+    DATABASE_URL: FAKE_DATABASE_URL,
     ...extra,
   };
 }

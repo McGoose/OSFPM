@@ -53,7 +53,7 @@ describe.each(testTargets)('the revoke-sessions command on $name', (target) => {
   const db = () => database.db;
   const run = (...argv: string[]) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name),
+      env: adminEnvironment(),
       database,
       now: () => NOW,
     });
@@ -263,7 +263,7 @@ describe.each(testTargets)('the revoke-sessions command on $name', (target) => {
       };
       const runHere = (...argv: string[]) =>
         runCommand(argv, {
-          env: adminEnvironment(target.name),
+          env: adminEnvironment(),
           database: fresh.database,
           now: () => NOW,
         });
