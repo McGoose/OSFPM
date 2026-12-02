@@ -81,8 +81,9 @@ describe.each(testTargets)('the app on $name', (target) => {
 describe('the app without a logger', () => {
   it('can be built and used, and answers like any other', async () => {
     const { buildApp } = await import('./app.js');
-    const { createDatabase } = await import('@osfpm/core/src/db/client.js');
-    const database = createDatabase({ driver: 'pglite' });
+    const { createPgliteDatabase } =
+      await import('@osfpm/core/src/db/test-support.js');
+    const database = createPgliteDatabase();
     const app = buildApp({
       db: database,
       publicOrigin: TEST_PUBLIC_ORIGIN,

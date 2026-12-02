@@ -15,11 +15,10 @@ const poolOf = (database: Database) =>
   (database.db as unknown as { $client: EventEmitter }).$client;
 
 describe('createDatabase', () => {
-  it('opens an in-memory PGlite database when configured', async () => {
-    const database = createDatabase({ driver: 'pglite' });
-    const result = await database.db.execute(sql`select 1 as one`);
-    expect(result.rows[0]).toEqual({ one: 1 });
-    await database.close();
+  it('opens PostgreSQL only: PGlite is refused, as tests open it with createPgliteDatabase (SIMPLIFY-1b)', () => {
+    expect(() => createDatabase({ driver: 'pglite' } as never)).toThrow(
+      'Unsupported database driver: pglite',
+    );
   });
 
   it('rejects an unknown driver without echoing the configuration', () => {

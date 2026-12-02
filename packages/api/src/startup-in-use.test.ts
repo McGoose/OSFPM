@@ -1,6 +1,6 @@
 import { TEST_DATA_KEYS } from '@osfpm/core/src/keys/test-support.js';
 import { describe, expect, it, vi } from 'vitest';
-import { createDatabase } from '@osfpm/core/src/db/client.js';
+import { createPgliteDatabase } from '@osfpm/core/src/db/test-support.js';
 import {
   DatabaseInUseError,
   type InUseMarker,
@@ -22,7 +22,7 @@ import {
  */
 function makeApp() {
   const lines: string[] = [];
-  const database = createDatabase({ driver: 'pglite' });
+  const database = createPgliteDatabase();
   const app = buildApp({
     dataKeys: TEST_DATA_KEYS,
     db: database,

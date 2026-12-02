@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PERMISSION_LISTS } from '@osfpm/core/src/access/permission-lists.js';
 import { PermissionSyncError } from '@osfpm/core/src/access/permission-sync.js';
 import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
+import { createPgliteDatabase } from '@osfpm/core/src/db/test-support.js';
 import { API_PREFIX } from './api-version.js';
 import { buildApp } from './app.js';
 import { TEST_PUBLIC_ORIGIN } from './test-support.js';
@@ -39,7 +40,7 @@ const refused = () =>
   );
 
 /** An app over `database` (an in-memory PGlite by default) that writes its log lines to `lines`. */
-function makeApp(database: Database = createDatabase({ driver: 'pglite' })) {
+function makeApp(database: Database = createPgliteDatabase()) {
   const lines: string[] = [];
   const app = buildApp({
     dataKeys: TEST_DATA_KEYS,

@@ -6,10 +6,11 @@ import {
   markSetupComplete,
   seedInstallation,
 } from '@osfpm/core/src/auth/test-support.js';
-import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
+import type { Database } from '@osfpm/core/src/db/client.js';
 import type { InUseRole } from '@osfpm/core/src/db/in-use.js';
 import {
   createMigratedDatabase,
+  createPgliteDatabase,
   databaseExists,
   inUseHolders,
   testTargets,
@@ -95,7 +96,7 @@ describe('the in-use role of each command', () => {
     async (command) => {
       // A test database the session is given; the settings' address is never opened,
       // because no command's role takes a lock.
-      const database: Database = createDatabase({ driver: 'pglite' });
+      const database: Database = createPgliteDatabase();
       const context: AdminContext = {
         env: {},
         stdout: quiet.stderr,

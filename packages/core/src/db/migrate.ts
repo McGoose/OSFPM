@@ -3,7 +3,7 @@ import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import { migrate as migratePg } from 'drizzle-orm/node-postgres/migrator';
 import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator';
 import pg from 'pg';
-import type { Database, PgliteDb, PostgresDb } from './client.js';
+import type { Database, PostgresDb } from './client.js';
 
 /** Committed, forward-only migrations shared by both drivers. */
 export const MIGRATIONS_FOLDER = fileURLToPath(
@@ -43,14 +43,14 @@ export const IN_USE_LOCK_KEY = BigInt('0x4f5346504d555345').toString();
  * second connection, asked for while the first is held, would wait for itself
  * for ever. The lock is let go of when the migration ends, however it ends; if
  * the process dies, the connection closes and PostgreSQL drops the lock. Waiting
- * has no time limit, because another server's migration may be long. PGlite
- * takes no lock: it has one connection and one process.
+ * has no time limit, because another server's migration may be long. PGlite, the
+ * test database, takes no lock: it has one connection and one process.
  *
  * @throws Error when a migration fails, or the database cannot be reached.
  * Nothing is left locked.
  */
 export async function migrate(
-  database: Database | PostgresDb | PgliteDb,
+  database: Database | PostgresDb,
   migrationsFolder: string = MIGRATIONS_FOLDER,
 ): Promise<void> {
   // The migrators need the driver-specific type. `driver` always names the
@@ -66,7 +66,12 @@ export async function migrate(
       return;
     }
     case 'pglite':
-      await migratePglite(database.db as PgliteDb['db'], { migrationsFolder });
+      // A test database (`createPgliteDatabase`). Drizzle's PGlite migrator loads
+      // nothing of PGlite itself, only the shared migration reader, so the server
+      // does not load PGlite through this module (SIMPLIFY-1b).
+      await migratePglite(database.db as Parameters<typeof migratePglite>[0], {
+        migrationsFolder,
+      });
       return;
   }
 }
