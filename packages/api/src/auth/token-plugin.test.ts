@@ -700,9 +700,11 @@ describe.each(testTargets)(
             expect(response.json<{ code: string }>().code).toBe('rate-limited');
           }
         }
-        // Ten failures are answered 401; the eleventh makes the count past the limit and
-        // is answered 429, and so is every one after it, but those are not written to the
-        // audit trail: a flood of bad tokens writes no more rows than the limit allows.
+        // Ten failures are answered 401 and fill the limit. The eleventh finds the limit
+        // reached before its token is looked at (a look that counts nothing is reached at
+        // the limit itself, since @fastify/rate-limit 11.3.0) and is answered 429, and so
+        // is every one after it, and none of those is written to the audit trail: a flood
+        // of bad tokens writes no more rows than the limit allows.
         expect(statuses).toEqual([
           ...Array.from({ length: AUTH_RATE_LIMIT.max }, () => 401),
           ...Array.from({ length: 5 }, () => 429),
@@ -710,7 +712,7 @@ describe.each(testTargets)(
         const failuresAfter = (await auditRows()).filter(
           (event) => event.category === 'auth.api-token-auth-failed',
         ).length;
-        expect(failuresAfter - failuresBefore).toBe(AUTH_RATE_LIMIT.max + 1);
+        expect(failuresAfter - failuresBefore).toBe(AUTH_RATE_LIMIT.max);
         // A token that works is not held up by the failures at its address, which are
         // someone else's, and it is not counted: it works from that address and from
         // another one.
