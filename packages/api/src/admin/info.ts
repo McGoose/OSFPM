@@ -10,8 +10,8 @@ import type { AdminContext, AdminSession } from './session.js';
 
 /**
  * The `info` command: what this installation holds, in counts. It prints the
- * product and version, the installation's id, the database driver (never its
- * address), the migrations, the setup state, how many authenticator secrets are
+ * product and version, the installation's id, the migrations, the setup state, how
+ * many authenticator secrets are
  * stored and how many of them cannot be opened with the secret key (one count), and
  * how many organisations and users there are. No names, no addresses, no keys and no key
  * ids (CLAUDE.md, Data rules). It writes one `admin.command-run` audit event.
@@ -24,8 +24,6 @@ export type InfoReport = {
   readonly version: string;
   /** The id of this installation, or null before the server has made it. */
   readonly installationId: string | null;
-  /** The database driver: `postgres` or `pglite`. Never the address. */
-  readonly database: { readonly driver: 'postgres' | 'pglite' };
   readonly migrations: { readonly applied: number; readonly pending: number };
   readonly setup: {
     readonly complete: boolean;
@@ -53,7 +51,6 @@ function textOf(report: InfoReport): string {
     [
       `${report.product} ${report.version}`,
       `Installation id: ${report.installationId ?? 'none yet (the server has not started on this database)'}`,
-      `Database: ${report.database.driver}`,
       `Migrations: ${report.migrations.applied} applied, ${report.migrations.pending} pending`,
       report.setup.complete
         ? `Setup: complete since ${report.setup.completedAt}`
@@ -104,7 +101,6 @@ export async function runInfo(
       product: PRODUCT_NAME,
       version: PACKAGE_VERSION,
       installationId: facts.installationId,
-      database: { driver: config.database.driver },
       migrations: { applied: migrations.applied, pending: migrations.pending },
       setup: {
         complete: facts.setupCompletedAt !== null,

@@ -1,6 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   markSetupComplete,
@@ -24,9 +22,7 @@ import {
 } from '@osfpm/core/src/keys/test-support.js';
 import {
   clockCheck,
-  diskCheck,
   DOCTOR_CHECKS,
-  MIN_FREE_DISK_PERCENT,
   publicUrlCheck,
   type CheckStatus,
   type DoctorReport,
@@ -65,18 +61,17 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
   });
 
   /**
-   * Runs `doctor` with plenty of disk, as `--json`, unless `argv` says otherwise.
-   * `environment` adds to the settings: another secret key, a previous one.
+   * Runs `doctor`, as `--json`, unless `argv` says otherwise. `environment` adds to
+   * the settings: another secret key, a previous one.
    */
   const run = (
     argv: string[] = ['doctor', '--json'],
-    context: { now?: () => Date; freeSpace?: () => number | null } = {},
+    context: { now?: () => Date } = {},
     environment: Record<string, string> = {},
   ) =>
     runCommand(argv, {
-      env: adminEnvironment(target.name, environment),
+      env: adminEnvironment(environment),
       database,
-      freeSpace: () => 50,
       ...context,
     });
   const report = async (
@@ -100,7 +95,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       ).toHaveLength(1);
     }
     expect(lines).toContain('Audit: one admin.command-run event was written.');
-    expect(lines.at(-1)).toBe('8 ok, 0 warn, 0 fail, 0 skipped');
+    expect(lines.at(-1)).toBe('7 ok, 0 warn, 0 fail, 0 skipped');
   });
 
   it('prints the same as JSON with --json, in a shape that does not change', async () => {
@@ -121,7 +116,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       expect(check.reason.length).toBeGreaterThan(0);
       expect(check.reason).not.toContain('\n');
     }
-    expect(result.summary).toEqual({ ok: 8, warn: 0, fail: 0, skipped: 0 });
+    expect(result.summary).toEqual({ ok: 7, warn: 0, fail: 0, skipped: 0 });
     expect(result.audit).toEqual({ recorded: true, reason: null });
   });
 
@@ -139,7 +134,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       details: {
         command: 'doctor',
         outcome: 'completed',
-        ok: 8,
+        ok: 7,
         warn: 0,
         fail: 0,
         skipped: 0,
@@ -169,7 +164,6 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       'secrets',
       'public-url',
       'clock',
-      'disk',
     ]);
     expect(DOCTOR_CHECKS.find((check) => check.id === 'secrets')?.title).toBe(
       'the secret key opens every stored authenticator secret',
@@ -249,7 +243,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
   it('fails the one check of the settings, and skips the rest, when the secret key is missing or wrong, and never shows what was typed', async () => {
     const typed = 'this-is-not-a-key-but-it-is-a-VALUE-9f2c';
     const withoutKey = (extra: Record<string, string>) => {
-      const env: Record<string, string> = adminEnvironment(target.name, extra);
+      const env: Record<string, string> = adminEnvironment(extra);
       // Only the form under test: both forms together is its own refusal.
       if ('OSFPM_SECRET_KEY_FILE' in extra) delete env.OSFPM_SECRET_KEY;
       return env;
@@ -259,7 +253,7 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       withoutKey({ OSFPM_SECRET_KEY_FILE: typed }),
       // Neither form: the key is missing.
       Object.fromEntries(
-        Object.entries(adminEnvironment(target.name)).filter(
+        Object.entries(adminEnvironment()).filter(
           ([name]) => name !== 'OSFPM_SECRET_KEY',
         ),
       ),
@@ -267,7 +261,6 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
       const { code, stdout, stderr } = await runCommand(['doctor', '--json'], {
         env,
         database,
-        freeSpace: () => 50,
       });
       const result = JSON.parse(stdout) as DoctorReport;
 
@@ -301,38 +294,20 @@ describe.each(testTargets)('the admin command doctor on $name', (target) => {
     expect(close.summary.warn).toBe(0);
   });
 
-  it.skipIf(target.name !== 'pglite')(
-    'warns about a data directory on a disk that is nearly full, and still exits 0',
-    async () => {
-      const dataDir = mkdtempSync(join(tmpdir(), 'osfpm-doctor-disk-'));
-      try {
-        const { code, stdout } = await runCommand(['doctor', '--json'], {
-          env: adminEnvironment('pglite', { OSFPM_DATA_DIR: dataDir }),
-          database,
-          freeSpace: () => MIN_FREE_DISK_PERCENT - 1,
-        });
-        const result = JSON.parse(stdout) as DoctorReport;
+  it('has no check of free disk space: on PostgreSQL the server keeps no folder of its own (SIMPLIFY-1b)', async () => {
+    const result = await report();
 
-        expect(statusesOf(result).disk).toBe('warn');
-        expect(
-          result.checks.find((check) => check.id === 'disk')?.reason,
-        ).toContain('data directory');
-        expect(result.summary.fail).toBe(0);
-        expect(code).toBe(0);
-      } finally {
-        rmSync(dataDir, { recursive: true, force: true });
-      }
-    },
-  );
+    expect(result.checks.map((check) => check.id)).not.toContain('disk');
+    expect(JSON.stringify(result)).not.toMatch(/disk|data directory/i);
+  });
 
   it('puts what it cannot check after a failure as skipped, with the reason, and says no event was written for pending migrations', async () => {
     const partial = partialMigrations(30);
     const migrating = await createMigratedDatabaseWith(target, partial.folder);
     try {
       const { code, stdout } = await runCommand(['doctor', '--json'], {
-        env: adminEnvironment(target.name),
+        env: adminEnvironment(),
         database: migrating.database,
-        freeSpace: () => 50,
       });
       const result = JSON.parse(stdout) as DoctorReport;
 
@@ -411,9 +386,8 @@ describe('the admin command doctor without a working database', () => {
     } as unknown as Database;
 
     const { code, stdout, stderr } = await runCommand(['doctor', '--json'], {
-      env: adminEnvironment('postgres'),
+      env: adminEnvironment(),
       database: unreachable,
-      freeSpace: () => 50,
     });
 
     const result = JSON.parse(stdout) as DoctorReport;
@@ -439,9 +413,8 @@ describe('the admin command doctor without a working database', () => {
     }
     // The text form says the same, in words.
     const text = await runCommand(['doctor'], {
-      env: adminEnvironment('postgres'),
+      env: adminEnvironment(),
       database: unreachable,
-      freeSpace: () => 50,
     });
     expect(text.stdout).toContain(
       'Audit: no event was written (the database could not be reached).',
@@ -459,7 +432,7 @@ describe('the admin command doctor without a working database', () => {
 
     const result = JSON.parse(stdout) as DoctorReport;
     expect(code).toBe(1);
-    expect(result.summary).toEqual({ ok: 0, warn: 0, fail: 1, skipped: 7 });
+    expect(result.summary).toEqual({ ok: 0, warn: 0, fail: 1, skipped: 6 });
     expect(statusesOf(result).config).toBe('fail');
     const reason = result.checks[0]!.reason;
     expect(reason).toContain('OSFPM_PUBLIC_URL');
@@ -499,46 +472,6 @@ describe('the checks that need no database', () => {
       expect(clockCheck(1_000_000, 1_000_000 - period).status).toBe('ok');
       expect(clockCheck(1_000_000, 1_000_000 + period + 1).status).toBe('warn');
       expect(clockCheck(1_000_000, 1_000_000 - period - 1).status).toBe('warn');
-    });
-  });
-
-  describe('diskCheck', () => {
-    const folders = [
-      { name: 'data directory', path: '/data' },
-      { name: 'backup directory', path: '/backups' },
-    ];
-
-    it('is ok when every folder has at least the minimum free, and names each one', () => {
-      const found = diskCheck(folders, () => MIN_FREE_DISK_PERCENT);
-
-      expect(found.status).toBe('ok');
-      expect(found.reason).toContain('data directory: 10 % free');
-      expect(found.reason).toContain('backup directory: 10 % free');
-    });
-
-    it('warns when one has less, with a decimal where it matters, and when one cannot be read', () => {
-      const low = diskCheck(folders, (path) =>
-        path === '/backups' ? 4.25 : 60,
-      );
-      expect(low.status).toBe('warn');
-      expect(low.reason).toContain('backup directory: 4.3 % free');
-      expect(low.reason).toContain('data directory: 60 % free');
-
-      const unread = diskCheck(folders, () => null);
-      expect(unread.status).toBe('warn');
-      expect(unread.reason).toContain('could not be read');
-    });
-
-    it('has nothing to check, and is ok, when the server keeps no local folder', () => {
-      expect(diskCheck([]).status).toBe('ok');
-      expect(diskCheck([]).reason.length).toBeGreaterThan(0);
-    });
-
-    it('reads the real disk when it is not told how, and answers a percentage it can print', () => {
-      const found = diskCheck([{ name: 'here', path: process.cwd() }]);
-
-      expect(['ok', 'warn']).toContain(found.status);
-      expect(found.reason).toMatch(/^here: \d+(\.\d)? % free/);
     });
   });
 });

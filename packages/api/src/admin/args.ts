@@ -91,7 +91,7 @@ const COMMAND_OPTIONS = new Map<
 /** The text `--help` prints, and standard error prints after a usage error. */
 export const USAGE = `Usage: pnpm --filter @osfpm/api admin <command> [options]
 
-Commands that only read (with PostgreSQL a server may be running):
+Commands that only read (a server may be running):
   info      Print what this installation holds: the version, the migrations,
             the setup state and the counts of authenticator secrets,
             organisations and users. No names and no addresses.
@@ -101,8 +101,7 @@ Commands that only read (with PostgreSQL a server may be running):
             each check. Exits with 1 when a check fails.
               --json   Print JSON instead of text.
 
-Commands that only write rows a server writes too (with PostgreSQL a server may be
-running; with PGlite stop it, as for every command):
+Commands that only write rows a server writes too (a server may be running):
   emergency-access (--email <address> | --user <id>)
                    [--organisation <id>] [--hours <n>] [--remove-passkeys]
             For an organisation whose sole administrator has lost every way to
@@ -131,12 +130,11 @@ running; with PGlite stop it, as for every command):
 Options for every command:
   -h, --help  Print this text.
 
-The settings are the server's own environment variables (DATABASE_URL or
-OSFPM_DATA_DIR, OSFPM_SECRET_KEY or OSFPM_SECRET_KEY_FILE, OSFPM_PUBLIC_URL, and
-the others in the README of packages/api): the command line needs the secret key
-too, because it reads the same settings.
+The settings are the server's own environment variables (DATABASE_URL,
+OSFPM_SECRET_KEY or OSFPM_SECRET_KEY_FILE, OSFPM_PUBLIC_URL, and the others in
+the README of packages/api): the command line needs the secret key too, because
+it reads the same settings.
 Exit codes: 0 done, 1 refused or failed, 2 usage error.
-With PGlite (OSFPM_DATA_DIR) the server must be stopped for every command.
 `;
 
 /** What `parseAdminArguments` answers when the operator asked for help. */

@@ -1116,7 +1116,7 @@ export const INTERNAL_ERRORS: readonly {
   {
     errorClass: DatabaseInUseError,
     reason:
-      'Raised when the server starts, or an admin command runs, and another process has the database or its data directory. Start-up waits on it or stops; it is never thrown while a request is served.',
+      'Raised when the server starts, or an admin command runs, and another process holds the database the wrong way round. Start-up waits on it, and a command stops; it is never thrown while a request is served.',
   },
 ];
 

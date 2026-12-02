@@ -330,7 +330,9 @@ describe('the exit code and the words of a wrong command line, for the three com
     expect(USAGE).toContain('run-cleanups');
     expect(USAGE).toContain('--include-api-tokens');
     expect(USAGE).toContain('--remove-passkeys');
-    // The server may run beside them on PostgreSQL, and not on PGlite.
-    expect(USAGE).toContain('PostgreSQL');
+    // A server may run beside them: OSFPM runs on PostgreSQL only (SIMPLIFY-1b).
+    expect(USAGE).toContain(
+      'Commands that only write rows a server writes too (a server may be running):',
+    );
   });
 });

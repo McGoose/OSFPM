@@ -40,10 +40,10 @@ describe('loadConfig', () => {
     });
   });
 
-  it('reads a small install from a data directory, and every setting', () => {
+  it('reads every setting', () => {
     expect(
       loadConfig({
-        OSFPM_DATA_DIR: './data',
+        DATABASE_URL: POSTGRES,
         OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
         OSFPM_PUBLIC_URL: 'https://films.example.test',
         OSFPM_AUTO_MIGRATE: 'false',
@@ -52,7 +52,7 @@ describe('loadConfig', () => {
         LOG_LEVEL: 'debug',
       }),
     ).toEqual({
-      database: { driver: 'pglite', dataDir: './data' },
+      database: { driver: 'postgres', url: POSTGRES },
       dataKeys: expect.any(DataKeyRing) as DataKeyRing,
       host: '0.0.0.0',
       port: 8080,
@@ -69,18 +69,34 @@ describe('loadConfig', () => {
     );
   });
 
-  it('refuses both DATABASE_URL and OSFPM_DATA_DIR, without echoing the URL', () => {
-    const message = refusal({ ...BASE, OSFPM_DATA_DIR: './data' });
-    expect(message).toContain('both set');
+  it('refuses OSFPM_DATA_DIR with one fixed sentence, even beside a valid DATABASE_URL, and repeats no value', () => {
+    const path = '/srv/osfpm-pglite-data-4711';
+    let error: unknown;
+    try {
+      loadConfig({ ...BASE, OSFPM_DATA_DIR: path });
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error).toBeInstanceOf(ConfigError);
+    // The only problem: OSFPM runs on PostgreSQL alone (SIMPLIFY-1b).
+    expect((error as ConfigError).problems).toEqual([
+      'OSFPM_DATA_DIR is no longer supported: OSFPM runs on PostgreSQL. Set DATABASE_URL.',
+    ]);
+    const message = (error as ConfigError).message;
+    expect(message).not.toContain(path);
+    expect(message).not.toContain('pglite-data');
     expect(message).not.toContain('hunter2');
     expect(message).not.toContain('db.internal');
-    expect(message).not.toContain('./data');
   });
 
-  it('refuses neither, and says what to set', () => {
-    const message = refusal({ OSFPM_PUBLIC_URL: PUBLIC_URL });
-    expect(message).toContain('DATABASE_URL');
-    expect(message).toContain('OSFPM_DATA_DIR');
+  it('refuses a missing DATABASE_URL, says what to set, and offers no data directory', () => {
+    const message = refusal({
+      OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
+      OSFPM_PUBLIC_URL: PUBLIC_URL,
+    });
+    expect(message).toContain('DATABASE_URL: is required');
+    expect(message).not.toContain('OSFPM_DATA_DIR');
   });
 
   it('refuses a DATABASE_URL that is not a PostgreSQL URL, without echoing it', () => {
@@ -139,7 +155,7 @@ describe('loadConfig', () => {
     const message = refusal({ PORT: 'abc', LOG_LEVEL: 'chatty' });
     expect(message).toContain('PORT');
     expect(message).toContain('LOG_LEVEL');
-    expect(message).toContain('OSFPM_DATA_DIR');
+    expect(message).toContain('DATABASE_URL');
     expect(message).toContain('OSFPM_SECRET_KEY');
     expect(message).toContain('OSFPM_PUBLIC_URL');
   });

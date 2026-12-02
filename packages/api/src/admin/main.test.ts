@@ -1,6 +1,12 @@
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Database } from '@osfpm/core/src/db/client.js';
+import {
+  databaseExists,
+  testTargets,
+} from '@osfpm/core/src/db/test-support.js';
 import { TEST_SECRET_KEY_BASE64 } from '@osfpm/core/src/keys/test-support.js';
 import { FAKE_DATABASE_URL } from './test-support.js';
 
@@ -75,28 +81,53 @@ describe('the admin command line as a program', () => {
     expect(run.stdout).toBe('');
     expect(run.stderr).toContain('Invalid configuration:');
     expect(run.stderr).toContain(
-      'DATABASE_URL and OSFPM_DATA_DIR are both set: set exactly one',
+      'OSFPM_DATA_DIR is no longer supported: OSFPM runs on PostgreSQL. Set DATABASE_URL.',
     );
     expect(run.stderr).toContain('OSFPM_PUBLIC_URL: is required');
     // The secret key is read through the same settings, so it is asked for too.
     expect(run.stderr).toContain('OSFPM_SECRET_KEY');
     expect(run.stderr).not.toContain('not-a-real-password-4711');
-  });
-
-  it('exits 1 and says why when the PGlite data directory holds no database, and makes nothing', () => {
-    const run = runProgram(['doctor', '--json'], {
-      OSFPM_DATA_DIR: 'does-not-exist-anywhere',
-      OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
-      OSFPM_PUBLIC_URL: 'http://localhost:3000',
-    });
-
-    expect(run.code).toBe(1);
-    const report = JSON.parse(run.stdout) as {
-      checks: { id: string; status: string }[];
-    };
-    expect(report.checks.find((check) => check.id === 'database')?.status).toBe(
-      'fail',
-    );
-    expect(run.stderr).toBe('');
+    expect(run.stderr).not.toContain('./data');
   });
 });
+
+/** The PostgreSQL target, when `DATABASE_URL` names a server. */
+const postgres = testTargets.find((target) => target.name === 'postgres');
+
+describe.skipIf(postgres === undefined)(
+  'the admin command line as a program, on PostgreSQL',
+  () => {
+    let database: Database;
+    let cleanup: () => Promise<void>;
+    beforeEach(async () => {
+      // A database of the test server, to ask it which databases it has.
+      ({ database, cleanup } = await postgres!.create());
+    });
+    afterEach(async () => {
+      await cleanup();
+    });
+
+    it('exits 1 and says why when the database the settings name does not exist, and makes nothing', async () => {
+      const name = `osfpm_missing_${randomBytes(6).toString('hex')}`;
+      const url = new URL(process.env.DATABASE_URL!);
+      url.pathname = `/${name}`;
+
+      const run = runProgram(['doctor', '--json'], {
+        DATABASE_URL: url.toString(),
+        OSFPM_SECRET_KEY: TEST_SECRET_KEY_BASE64,
+        OSFPM_PUBLIC_URL: 'http://localhost:3000',
+      });
+
+      expect(run.code).toBe(1);
+      const report = JSON.parse(run.stdout) as {
+        checks: { id: string; status: string }[];
+      };
+      expect(
+        report.checks.find((check) => check.id === 'database')?.status,
+      ).toBe('fail');
+      expect(run.stderr).toBe('');
+      expect(run.stdout).not.toContain(name);
+      expect(await databaseExists(database.db, name)).toBe(false);
+    });
+  },
+);

@@ -1,12 +1,8 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DatabaseInUseError,
   markDatabaseInUse,
-  PGLITE_LOCK_FILE,
 } from '@osfpm/core/src/db/in-use.js';
 import {
   createMigratedDatabase,
@@ -16,15 +12,15 @@ import {
 } from '@osfpm/core/src/db/test-support.js';
 import { TEST_DATA_KEYS } from '@osfpm/core/src/keys/test-support.js';
 import type { Config } from './config.js';
-import { describeStartupFailure, startServer } from './server.js';
+import { startServer } from './server.js';
 import type { StartupSteps } from './startup.js';
 
 /**
- * What a server does about the marker that says its database is in use: a PGlite
- * data directory is never opened by two servers, and on PostgreSQL the server
- * holds the shared advisory lock for its whole life and waits while an admin
- * command holds it exclusively. The steps are swapped for ones that do nothing,
- * because the start-up work is not what is under test.
+ * What a server does about the marker that says its database is in use: the
+ * server holds the shared advisory lock for its whole life and waits while an
+ * admin command holds it exclusively. PostgreSQL only, as the server is (SIMPLIFY-1b).
+ * The steps are swapped for ones that do nothing, because the start-up work is not
+ * what is under test.
  */
 const BASE: Omit<Config, 'database'> = {
   dataKeys: TEST_DATA_KEYS,
@@ -42,103 +38,6 @@ const NO_WORK: StartupSteps = {
 };
 
 const quiet = { stderr: { write: () => true } };
-
-describe('a server on a PGlite data directory', () => {
-  let dataDir: string;
-  beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), 'osfpm-server-in-use-'));
-  });
-  afterEach(() => {
-    rmSync(dataDir, { recursive: true, force: true });
-  });
-
-  const config = (): Config => ({
-    ...BASE,
-    database: { driver: 'pglite', dataDir },
-  });
-  const lockFile = () => join(dataDir, PGLITE_LOCK_FILE);
-
-  it('marks the directory while it runs and lets go when it stops', async () => {
-    const server = await startServer(config(), {
-      signals: new EventEmitter(),
-      startupSteps: NO_WORK,
-      ...quiet,
-    });
-    try {
-      await server.ready;
-      expect(existsSync(lockFile())).toBe(true);
-    } finally {
-      await server.stop();
-    }
-    expect(existsSync(lockFile())).toBe(false);
-  });
-
-  it('refuses a second server on the same directory before it opens anything, and says which process has it', async () => {
-    const first = await startServer(config(), {
-      signals: new EventEmitter(),
-      startupSteps: NO_WORK,
-      ...quiet,
-    });
-    try {
-      await first.ready;
-
-      const error = await startServer(config(), {
-        signals: new EventEmitter(),
-        startupSteps: NO_WORK,
-        ...quiet,
-      }).then(
-        () => undefined,
-        (caught: unknown) => caught,
-      );
-
-      expect(error).toBeInstanceOf(DatabaseInUseError);
-      expect(describeStartupFailure(error)).toContain(`process ${process.pid}`);
-      expect(describeStartupFailure(error)).toContain(lockFile());
-      // The refused server did not take the first one's lock with it.
-      expect(existsSync(lockFile())).toBe(true);
-    } finally {
-      await first.stop();
-    }
-    await expect(
-      startServer(config(), {
-        signals: new EventEmitter(),
-        startupSteps: NO_WORK,
-        ...quiet,
-      }).then((again) => again.stop()),
-    ).resolves.toBeUndefined();
-  });
-
-  it('lets go of the directory when it fails to start, for example because its port is taken', async () => {
-    const first = await startServer(config(), {
-      signals: new EventEmitter(),
-      startupSteps: NO_WORK,
-      ...quiet,
-    });
-    try {
-      await first.ready;
-      const address = first.app.server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      const other = mkdtempSync(join(tmpdir(), 'osfpm-server-in-use-'));
-      try {
-        await expect(
-          startServer(
-            {
-              ...BASE,
-              port,
-              database: { driver: 'pglite', dataDir: other },
-            },
-            { signals: new EventEmitter(), startupSteps: NO_WORK, ...quiet },
-          ),
-        ).rejects.toThrow();
-        expect(existsSync(join(other, PGLITE_LOCK_FILE))).toBe(false);
-      } finally {
-        rmSync(other, { recursive: true, force: true });
-      }
-    } finally {
-      await first.stop();
-    }
-  });
-});
 
 /** The PostgreSQL target, when `DATABASE_URL` names a server. */
 const postgres = testTargets.find((target) => target.name === 'postgres');

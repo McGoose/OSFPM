@@ -1,5 +1,3 @@
-import { existsSync, statfsSync } from 'node:fs';
-import { dirname } from 'node:path';
 import {
   readInstallationFacts,
   recordAdminCommandRun,
@@ -44,7 +42,6 @@ export const DOCTOR_CHECKS = [
   },
   { id: 'public-url', title: 'public URL uses HTTPS' },
   { id: 'clock', title: 'clock agrees with the database' },
-  { id: 'disk', title: 'free disk space' },
 ] as const;
 
 /** The id of one of `DOCTOR_CHECKS`. */
@@ -58,9 +55,6 @@ export type CheckResult = Finding & {
   readonly id: CheckId;
   readonly title: string;
 };
-
-/** Below this share of free space, in percent, the disk of the data directory is a warning. */
-export const MIN_FREE_DISK_PERCENT = 10;
 
 /**
  * The hosts that may use plain `http`: the same two as the server's own rule
@@ -114,64 +108,6 @@ export function clockCheck(databaseMs: number, localMs: number): Finding {
         reason: `the local clock is ${Math.round(skewSeconds)} seconds from the database's, more than one authenticator code period (${limit} seconds): correct codes may be refused`,
       }
     : { status: 'ok', reason: `within ${limit} seconds` };
-}
-
-/** The percentage of the space on the disk that holds `path` that is free, or null when it cannot be read. */
-function freePercent(path: string): number | null {
-  // The folder may not be made yet: ask about the nearest one that is.
-  let at = path;
-  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
-  try {
-    const stats = statfsSync(at);
-    return stats.blocks === 0
-      ? null
-      : (Number(stats.bavail) / Number(stats.blocks)) * 100;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The check for free disk space on the folders this installation writes to: a
- * warning when any has less than `MIN_FREE_DISK_PERCENT` free, or cannot be read.
- * `freeSpace` answers the free share of a folder's disk in percent, or null; it
- * defaults to the system's own, and tests pass theirs.
- */
-export function diskCheck(
-  folders: readonly { name: string; path: string }[],
-  freeSpace: (path: string) => number | null = freePercent,
-): Finding {
-  // With PostgreSQL the server writes no folder of its own: nothing to look at.
-  if (folders.length === 0) {
-    return {
-      status: 'ok',
-      reason: 'there is no local folder to check',
-    };
-  }
-  const lines: string[] = [];
-  let status: CheckStatus = 'ok';
-  for (const folder of folders) {
-    const free = freeSpace(folder.path);
-    if (free === null) {
-      status = 'warn';
-      lines.push(`${folder.name}: could not be read`);
-    } else {
-      if (free < MIN_FREE_DISK_PERCENT) status = 'warn';
-      // A decimal below the limit, where the difference between 0 and 0.4 matters.
-      const shown =
-        free < MIN_FREE_DISK_PERCENT
-          ? free.toFixed(1)
-          : String(Math.round(free));
-      lines.push(`${folder.name}: ${shown} % free`);
-    }
-  }
-  return {
-    status,
-    reason:
-      status === 'ok'
-        ? lines.join('; ')
-        : `${lines.join('; ')} (less than ${MIN_FREE_DISK_PERCENT} % free is a warning)`,
-  };
 }
 
 /**
@@ -340,20 +276,8 @@ export async function runDoctor(
         }
       }
 
-      // 6 and 8 need the settings only.
+      // 6 needs the settings only.
       record('public-url', publicUrlCheck(config.publicOrigin));
-      const target = config.database;
-      record(
-        'disk',
-        diskCheck(
-          [
-            ...(target.driver === 'pglite' && !target.dataDir.includes('://')
-              ? [{ name: 'data directory', path: target.dataDir }]
-              : []),
-          ],
-          context.freeSpace,
-        ),
-      );
     }
 
     // What has no result was skipped, and the reason says why it could not run.

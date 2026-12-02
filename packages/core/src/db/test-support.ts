@@ -215,6 +215,21 @@ export async function endInUseHolders(db: SchemaDb): Promise<number> {
   return Number(result.rows[0]!.ended);
 }
 
+/**
+ * Whether the server of the test database has a database called `name`, for a test
+ * that shows a command made none. PostgreSQL only. The API's tests call this, because
+ * they have no `sql` of their own.
+ */
+export async function databaseExists(
+  db: SchemaDb,
+  name: string,
+): Promise<boolean> {
+  const result = (await db.execute(
+    sql`select count(*)::int as found from pg_database where datname = ${name}`,
+  )) as { rows: { found: number }[] };
+  return Number(result.rows[0]!.found) === 1;
+}
+
 /** SQLSTATE codes tests expect from `failureOf`. */
 export const SQLSTATE = {
   foreignKeyViolation: '23503',
