@@ -22,12 +22,11 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 
 /**
  * The validated server configuration. `database` has the shape the core's
- * `createDatabase` takes, so it can be passed on as it is.
+ * `createDatabase` takes, so it can be passed on as it is: PostgreSQL, the only
+ * database the server and the admin command line run on (SIMPLIFY-1b).
  */
 export type Config = {
-  readonly database:
-    | { readonly driver: 'postgres'; readonly url: string }
-    | { readonly driver: 'pglite'; readonly dataDir: string };
+  readonly database: { readonly driver: 'postgres'; readonly url: string };
   /**
    * The server's secret key, from `OSFPM_SECRET_KEY` or `OSFPM_SECRET_KEY_FILE`, and
    * the previous one while the operator rotates it (`OSFPM_SECRET_KEY_PREVIOUS` or
@@ -61,9 +60,9 @@ export type Config = {
 /**
  * The environment is not a valid configuration. The message lists each problem
  * by variable name and rule. It never repeats a value: `DATABASE_URL` holds a
- * password, a data directory is a path, and the secret key is the one thing that
- * must never be printed. The path of a secret key file is not repeated either: a
- * key put in the wrong variable would be printed as one.
+ * password, and the secret key is the one thing that must never be printed. The
+ * path of a secret key file is not repeated either: a key put in the wrong variable
+ * would be printed as one.
  */
 export class ConfigError extends Error {
   constructor(readonly problems: readonly string[]) {
@@ -169,10 +168,8 @@ function proxyEntries(value: string): string[] {
 
 const environmentSchema = z.object({
   DATABASE_URL: z
-    .string()
-    .refine(isPostgresUrl, 'must be a postgres:// or postgresql:// URL')
-    .optional(),
-  OSFPM_DATA_DIR: z.string().optional(),
+    .string('is required: the connection URL of the PostgreSQL database')
+    .refine(isPostgresUrl, 'must be a postgres:// or postgresql:// URL'),
   HOST: z.string().default('127.0.0.1'),
   // Plain digits only: `Number()` would also take '  ' (as 0, a random port),
   // '1e3', ' 80 ' and '0x50'. 0 lets the operating system pick a free port,
@@ -226,6 +223,15 @@ const environmentSchema = z.object({
 });
 
 const VARIABLES = Object.keys(environmentSchema.shape);
+
+/**
+ * What an operator who still sets the PGlite data directory of earlier versions is
+ * told. Fixed text, with no value and no path: the server runs on PostgreSQL only
+ * (SIMPLIFY-1b), and starting on an empty database while the data sits in that
+ * directory would look like lost data.
+ */
+const DATA_DIR_REFUSAL =
+  'OSFPM_DATA_DIR is no longer supported: OSFPM runs on PostgreSQL. Set DATABASE_URL.';
 
 /**
  * The four variables that hold or name the secret key. `loadConfig` deletes them
@@ -324,8 +330,9 @@ function readSecretKey(
 
 /**
  * Reads and validates the configuration from `env` (the process environment
- * by default). Exactly one of `DATABASE_URL` (PostgreSQL) or `OSFPM_DATA_DIR`
- * (PGlite, for small installs) must be set. Exactly one of `OSFPM_SECRET_KEY` (32
+ * by default). `DATABASE_URL`, the PostgreSQL database, must be set, and
+ * `OSFPM_DATA_DIR`, the PGlite data directory of earlier versions, must not be: it
+ * is refused with one fixed sentence (SIMPLIFY-1b). Exactly one of `OSFPM_SECRET_KEY` (32
  * random bytes in base64) or `OSFPM_SECRET_KEY_FILE` (a file that holds the same,
  * for Docker secrets) must be set too; `OSFPM_SECRET_KEY_PREVIOUS` or
  * `OSFPM_SECRET_KEY_PREVIOUS_FILE` may be, at most one, for a rotation, and must
@@ -372,17 +379,10 @@ function readConfig(
       problems.push(`${issue.path.join('.')}: ${issue.message}`);
     }
   }
-  const hasUrl = raw.DATABASE_URL !== undefined;
-  const hasDataDir = raw.OSFPM_DATA_DIR !== undefined;
-  if (hasUrl && hasDataDir) {
-    problems.push(
-      'DATABASE_URL and OSFPM_DATA_DIR are both set: set exactly one',
-    );
-  } else if (!hasUrl && !hasDataDir) {
-    problems.push(
-      'Set DATABASE_URL (PostgreSQL) or OSFPM_DATA_DIR (PGlite, for small installs)',
-    );
-  }
+  // Not a setting any more, so it is read here and not by the schema. Empty counts
+  // as not set, as for every variable.
+  const dataDir = env.OSFPM_DATA_DIR;
+  if (dataDir !== undefined && dataDir !== '') problems.push(DATA_DIR_REFUSAL);
   const current = readSecretKey(
     env,
     { value: 'OSFPM_SECRET_KEY', file: 'OSFPM_SECRET_KEY_FILE' },
@@ -414,10 +414,7 @@ function readConfig(
 
   const values = parsed.data;
   return {
-    database:
-      values.DATABASE_URL !== undefined
-        ? { driver: 'postgres', url: values.DATABASE_URL }
-        : { driver: 'pglite', dataDir: values.OSFPM_DATA_DIR! },
+    database: { driver: 'postgres', url: values.DATABASE_URL },
     dataKeys: ringOf(current!, previous),
     host: values.HOST,
     port: values.PORT,

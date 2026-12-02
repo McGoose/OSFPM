@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { PERMISSION_LISTS } from '@osfpm/core/src/access/permission-lists.js';
 import {
@@ -11,7 +10,7 @@ import {
   markSetupComplete,
   seedActiveUser,
 } from '@osfpm/core/src/auth/test-support.js';
-import type { Database } from '@osfpm/core/src/db/client.js';
+import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { permission } from '@osfpm/core/src/db/schema/index.js';
 import type { Config } from './config.js';
@@ -23,7 +22,7 @@ import { StartupAbortedError, type StartupSteps } from './startup.js';
 const opened = vi.hoisted(() => [] as Database[]);
 
 // The real `createDatabase`, with each handle it returns noted, so a test can
-// check that a server which failed to start closed its database.
+// check that a server given a test database opens none of its own.
 vi.mock('@osfpm/core/src/db/client.js', async (importOriginal) => {
   const original =
     await importOriginal<typeof import('@osfpm/core/src/db/client.js')>();
@@ -39,8 +38,15 @@ vi.mock('@osfpm/core/src/db/client.js', async (importOriginal) => {
   };
 });
 
+/**
+ * The settings of every server here. Nothing listens at the database address: each
+ * server is given an in-memory test database (`inMemory`) and opens none itself.
+ */
 const config: Config = {
-  database: { driver: 'pglite', dataDir: 'memory://' },
+  database: {
+    driver: 'postgres',
+    url: 'postgres://osfpm:never-opened@127.0.0.1:1/osfpm',
+  },
   dataKeys: TEST_DATA_KEYS,
   host: '127.0.0.1',
   port: 0,
@@ -49,6 +55,9 @@ const config: Config = {
   autoMigrate: true,
   trustedProxies: [],
 };
+
+/** The test-only start option: a fresh in-memory PGlite database for one server. */
+const inMemory = () => ({ testDatabase: createDatabase({ driver: 'pglite' }) });
 
 /**
  * Where the setup code goes in these tests: nowhere. A server that starts with
@@ -92,6 +101,7 @@ const called = (fn: ReturnType<typeof vi.fn>) =>
 describe('startServer', () => {
   it('listens, and stop() closes the app and then the database', async () => {
     const server = await startServer(config, {
+      ...inMemory(),
       signals: new EventEmitter(),
       ...quiet,
     });
@@ -110,7 +120,12 @@ describe('startServer', () => {
     async (signal) => {
       const signals = new EventEmitter();
       const exit = vi.fn();
-      const server = await startServer(config, { signals, exit, ...quiet });
+      const server = await startServer(config, {
+        ...inMemory(),
+        signals,
+        exit,
+        ...quiet,
+      });
       await server.ready;
       const url = baseUrl(server);
 
@@ -126,7 +141,12 @@ describe('startServer', () => {
   it('shuts down once when a second signal arrives during shutdown', async () => {
     const signals = new EventEmitter();
     const exit = vi.fn();
-    const server = await startServer(config, { signals, exit, ...quiet });
+    const server = await startServer(config, {
+      ...inMemory(),
+      signals,
+      exit,
+      ...quiet,
+    });
     await server.ready;
 
     signals.emit('SIGINT');
@@ -141,7 +161,12 @@ describe('startServer', () => {
   it('keeps listening for stop signals during shutdown, so a second one cannot kill the process half way', async () => {
     const signals = new EventEmitter();
     const exit = vi.fn();
-    const server = await startServer(config, { signals, exit, ...quiet });
+    const server = await startServer(config, {
+      ...inMemory(),
+      signals,
+      exit,
+      ...quiet,
+    });
     await server.ready;
 
     signals.emit('SIGTERM');
@@ -157,6 +182,7 @@ describe('startServer', () => {
     const signals = new EventEmitter();
     const exit = vi.fn();
     const server = await startServer(config, {
+      ...inMemory(),
       signals,
       exit,
       shutdownTimeoutMs: 100,
@@ -177,24 +203,34 @@ describe('startServer', () => {
     }
   });
 
-  it('fails to start, without crashing the process, when the PGlite data directory cannot be opened', async () => {
-    // A file where a directory should be.
-    const notADirectory = fileURLToPath(
-      new URL('../package.json', import.meta.url),
-    );
-    await expect(
-      startServer(
-        { ...config, database: { driver: 'pglite', dataDir: notADirectory } },
-        { signals: new EventEmitter() },
-      ),
-    ).rejects.toThrow();
-    // An unhandled rejection from PGlite's start-up shows up a moment later and
-    // fails the whole test run.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+  it('starts on a test database it is given and opens nothing itself: no pool, and no connection for the in-use lock', async () => {
+    const testDatabase = createDatabase({ driver: 'pglite' });
+    const before = opened.length;
+    const server = await startServer(config, {
+      testDatabase,
+      signals: new EventEmitter(),
+      ...quiet,
+    });
+    try {
+      expect(server.database).toBe(testDatabase);
+      expect(opened).toHaveLength(before);
+      // Ready, so start-up never waited for a lock at the address of the settings,
+      // where nothing listens: the marker of a test database takes none.
+      await server.ready;
+      expect(
+        (await fetch(`${baseUrl(server)}/api/v1/health/ready`)).status,
+      ).toBe(200);
+      expect(opened).toHaveLength(before);
+    } finally {
+      await server.stop();
+    }
+    // The server closes the test database as it closes its own.
+    await expect(testDatabase.db.execute('select 1')).rejects.toThrow();
   });
 
   it('serves the session routes over HTTP once it has started: me, then logout, then the old cookie is refused', async () => {
     const server = await startServer(config, {
+      ...inMemory(),
       signals: new EventEmitter(),
       ...quiet,
     });
@@ -238,6 +274,7 @@ describe('startServer', () => {
   describe('start-up', () => {
     it('migrates and syncs the permissions, and then answers ready', async () => {
       const server = await startServer(config, {
+        ...inMemory(),
         signals: new EventEmitter(),
         ...quiet,
       });
@@ -259,6 +296,7 @@ describe('startServer', () => {
     it('listens first: /health answers while start-up is held, every other route is a 503 problem "starting", and they open when it is done (those that need setup wait for it)', async () => {
       const release = deferred();
       const server = await startServer(config, {
+        ...inMemory(),
         signals: new EventEmitter(),
         startupSteps: {
           migrate: async (database) => {
@@ -306,7 +344,11 @@ describe('startServer', () => {
       };
       const server = await startServer(
         { ...config, autoMigrate: false },
-        { signals: new EventEmitter(), startupSteps: steps },
+        {
+          ...inMemory(),
+          signals: new EventEmitter(),
+          startupSteps: steps,
+        },
       );
       try {
         await server.ready;
@@ -326,6 +368,7 @@ describe('startServer', () => {
       const server = await startServer(
         { ...config, logLevel: 'info' },
         {
+          ...inMemory(),
           signals: new EventEmitter(),
           logStream: { write: (line) => void lines.push(line) },
           // A millisecond or two between attempts: only the order matters here.
@@ -373,6 +416,7 @@ describe('startServer', () => {
       const server = await startServer(
         { ...config, logLevel: 'info' },
         {
+          ...inMemory(),
           signals: new EventEmitter(),
           logStream: { write: (line) => void lines.push(line) },
           // A minute, so only stopping can end the wait.
@@ -407,6 +451,7 @@ describe('startServer', () => {
       const server = await startServer(
         { ...config, logLevel: 'info' },
         {
+          ...inMemory(),
           signals: new EventEmitter(),
           logStream: { write: (line) => void lines.push(line) },
           startupSteps: {
@@ -442,21 +487,25 @@ describe('startServer', () => {
 
   it('closes the database and rethrows when the port cannot be bound', async () => {
     const first = await startServer(config, {
+      ...inMemory(),
       signals: new EventEmitter(),
       ...quiet,
     });
     await first.ready;
     const address = first.app.server.address() as { port: number };
     try {
+      const failed = createDatabase({ driver: 'pglite' });
       await expect(
         startServer(
           { ...config, port: address.port },
-          { signals: new EventEmitter() },
+          { testDatabase: failed, signals: new EventEmitter() },
         ),
       ).rejects.toThrow();
-      const failed = opened.at(-1)!;
-      expect(failed).not.toBe(first.database);
       await expect(failed.db.execute('select 1')).rejects.toThrow();
+      // The first server's database is still open.
+      await expect(
+        first.database.db.execute('select 1'),
+      ).resolves.toBeDefined();
     } finally {
       await first.stop();
     }

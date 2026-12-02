@@ -5,6 +5,7 @@ import { createDatabase, type Database } from '@osfpm/core/src/db/client.js';
 import {
   DatabaseInUseError,
   markDatabaseInUse,
+  testDatabaseMarker,
 } from '@osfpm/core/src/db/in-use.js';
 import { buildApp, type App } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
@@ -49,6 +50,15 @@ export type StartOptions = {
    * which is where the server must print it: never the logger. Tests pass a sink.
    */
   readonly stderr?: { write(text: string): unknown };
+  /**
+   * **Tests only.** A database that is open already, such as an in-memory PGlite
+   * database, which the server uses instead of opening one from `config.database`.
+   * The server then opens nothing itself: no pool, and no connection for the in-use
+   * lock (its marker is `testDatabaseMarker`, which does nothing). It closes the
+   * database as its own when it stops or fails to start. The command-line entry never
+   * passes it.
+   */
+  readonly testDatabase?: Database;
 };
 
 /** A server that is listening. It may still be starting: see `ready`. */
@@ -104,15 +114,12 @@ async function quietly(action: () => PromiseLike<unknown>): Promise<void> {
  * rejects `ready`; the server then keeps answering 503 `starting` until it is
  * stopped. The command-line entry stops it and exits with code 1.
  *
- * A PGlite data directory that cannot be opened fails here, before the server
- * listens, because it is a local fault that no retry will fix. So does one that
- * another process has open (`DatabaseInUseError`): the server marks its data
- * directory with a lock file before it opens it, and never opens a directory that
- * a running server or an admin command holds. On PostgreSQL the server holds a
- * shared advisory lock on a connection of its own, outside its pool, for its whole life, which an
- * admin command that needs every server stopped finds and refuses on; the lock is
- * taken by start-up, in its retry loop, so a command that is running only makes the
- * server wait (see `runStartup`).
+ * The database is PostgreSQL, the only one the server runs on (SIMPLIFY-1b); a test
+ * hands in a database of its own instead (`options.testDatabase`). The server holds a
+ * shared advisory lock on a connection of its own, outside its pool, for its whole
+ * life, which an admin command that needs every server stopped finds and refuses on;
+ * the lock is taken by start-up, in its retry loop, so a command that is running only
+ * makes the server wait (see `runStartup`).
  *
  * If the connection that holds the PostgreSQL lock ends or fails (the database
  * restarted, or the session was ended), the lock is gone and an admin command could
@@ -125,10 +132,8 @@ async function quietly(action: () => PromiseLike<unknown>): Promise<void> {
  * SIGTERM again, would end the process before the database is closed. A
  * signal that arrives during shutdown is ignored.
  *
- * @throws DatabaseInUseError when the PGlite data directory is in use by another
- * process, before anything is opened.
  * @throws The listen or open error, for example when the port is taken, after
- * one log line and closing the database it had opened. Nothing is left running.
+ * one log line and closing the database. Nothing is left running.
  */
 export async function startServer(
   config: Config,
@@ -141,29 +146,33 @@ export async function startServer(
   // Set by a stop signal, or by the loss of the in-use lock: whichever comes first
   // decides the exit code, and the other is ignored.
   let shuttingDown = false;
-  // The PGlite lock file is taken here, before the directory is opened. The
-  // PostgreSQL lock is taken by start-up, in its retry loop, once the server is listening.
-  const inUse = markDatabaseInUse(config.database, 'server', {
-    // Runs only while the lock is held, so the app and `shutDown` exist by then. The
-    // lock is gone with the connection, and an admin command that needs every server
-    // stopped would no longer find this one, so the server stops as on SIGTERM and
-    // exits non-zero: a supervisor restarts it.
-    onLost: (error) => {
-      // A stop that a caller asked for has let go of the lock itself, or is about to.
-      if (shuttingDown || stopping !== undefined) return;
-      shuttingDown = true;
-      // The class name only (see `loggerOptions`): the driver's message can hold the
-      // address of the database.
-      app.log.fatal(
-        { err: error },
-        'the connection that marks the database as in use was lost: the server stops and must be restarted',
-      );
-      shutDown(1);
-    },
-  });
+  const testDatabase = options.testDatabase;
+  // The lock is taken by start-up, in its retry loop, once the server is listening.
+  // A test database that was handed in has none to take.
+  const inUse =
+    testDatabase === undefined
+      ? markDatabaseInUse(config.database, 'server', {
+          // Runs only while the lock is held, so the app and `shutDown` exist by then.
+          // The lock is gone with the connection, and an admin command that needs every
+          // server stopped would no longer find this one, so the server stops as on
+          // SIGTERM and exits non-zero: a supervisor restarts it.
+          onLost: (error) => {
+            // A stop that a caller asked for has let go of the lock itself, or is about to.
+            if (shuttingDown || stopping !== undefined) return;
+            shuttingDown = true;
+            // The class name only (see `loggerOptions`): the driver's message can hold
+            // the address of the database.
+            app.log.fatal(
+              { err: error },
+              'the connection that marks the database as in use was lost: the server stops and must be restarted',
+            );
+            shutDown(1);
+          },
+        })
+      : testDatabaseMarker();
   let database: Database;
   try {
-    database = createDatabase(config.database);
+    database = testDatabase ?? createDatabase(config.database);
   } catch (error) {
     await quietly(() => inUse.close());
     throw error;
@@ -179,11 +188,6 @@ export async function startServer(
     },
   });
   try {
-    // Waits for PGlite's own start-up and surfaces its failure here, where it
-    // is handled, instead of as an unhandled rejection after "listening".
-    if (config.database.driver === 'pglite') {
-      await database.db.execute('select 1');
-    }
     await app.listen({ host: config.host, port: config.port });
   } catch (error) {
     // The class name only (see `loggerOptions`): a driver message can hold
@@ -224,8 +228,7 @@ export async function startServer(
       try {
         await app.close();
       } finally {
-        // The marker lets go of the lock first on PostgreSQL, and removes the lock
-        // file last on PGlite: `close` does each in its order.
+        // The marker lets go of the lock first, then closes the database.
         await inUse.close(database);
       }
     })();
@@ -270,8 +273,7 @@ export async function startServer(
  * in the `ready` it returns. A
  * `PermissionSyncError` prints its own message and no stack: it names the
  * permission and the roles to fix, and holds no values. So does a
- * `DatabaseInUseError`, whose message names the PGlite lock file and the other
- * process's number and nothing more. Anything else prints
+ * `DatabaseInUseError`, whose message is fixed text. Anything else prints
  * the error's class name and system code only, because driver messages can
  * hold connection details and SQL.
  */

@@ -241,7 +241,7 @@ describe.each(testTargets)('the routes on $name', (target) => {
   });
 
   describe('GET /api/v1/meta', () => {
-    it('names the product and the package, the version, the API version, the database kind and whether setup is still to do, and nothing else', async () => {
+    it('names the product and the package, the version, the API version and whether setup is still to do, and nothing else', async () => {
       const response = await get('/meta');
       expect(response.statusCode).toBe(200);
       expect(response.headers['x-request-id']).toMatch(UUID_V7);
@@ -250,9 +250,23 @@ describe.each(testTargets)('the routes on $name', (target) => {
         package: '@osfpm/api',
         version: packageJson.version,
         apiVersion: 'v1',
-        database: target.name === 'pglite' ? 'pglite' : 'postgresql',
         setupRequired: false,
       });
+    });
+
+    it('has no database field, in the answer or in the OpenAPI document: the server runs on PostgreSQL only (SIMPLIFY-1b)', async () => {
+      const response = await get('/meta');
+      expect(Object.keys(response.json<object>())).not.toContain('database');
+
+      const document = (await get('/openapi.json')).json<{
+        paths: Record<string, { get: { responses: Record<string, unknown> } }>;
+      }>();
+      const answer = JSON.stringify(
+        document.paths[`${API_PREFIX}/meta`]!.get.responses['200'],
+      );
+      expect(answer).toContain('setupRequired');
+      expect(answer).not.toContain('database');
+      expect(answer).not.toContain('pglite');
     });
 
     it('has no server key fingerprint: the server has no identity key any more (SIMPLIFY-1a)', async () => {
