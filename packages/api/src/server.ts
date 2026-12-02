@@ -50,14 +50,16 @@ export type StartOptions = {
    */
   readonly stderr?: { write(text: string): unknown };
   /**
-   * **Tests only.** A database that is open already, such as an in-memory PGlite
-   * database, which the server uses instead of opening one from `config.database`.
-   * The server then opens nothing itself: no pool, and no connection for the in-use
-   * lock (its marker is `testDatabaseMarker`, which does nothing). It closes the
-   * database as its own when it stops or fails to start. The command-line entry never
-   * passes it.
+   * **Tests only.** An in-memory PGlite database that is open already
+   * (`createPgliteDatabase`), which the server uses instead of opening one from
+   * `config.database`. The server then opens nothing itself: no pool, and no
+   * connection for the in-use lock (its marker is `testDatabaseMarker`, which does
+   * nothing). PGlite only, by its type: a PostgreSQL handle would hold no lock, so a
+   * command that needs every server stopped would not see this one. The server closes
+   * the database as its own when it stops or fails to start. The command-line entry
+   * never passes it.
    */
-  readonly testDatabase?: Database;
+  readonly testDatabase?: Database & { readonly driver: 'pglite' };
 };
 
 /** A server that is listening. It may still be starting: see `ready`. */

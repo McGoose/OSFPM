@@ -10,7 +10,7 @@ import {
   markSetupComplete,
   seedActiveUser,
 } from '@osfpm/core/src/auth/test-support.js';
-import type { Database } from '@osfpm/core/src/db/client.js';
+import type { Database, PostgresDb } from '@osfpm/core/src/db/client.js';
 import { migrate } from '@osfpm/core/src/db/migrate.js';
 import { permission } from '@osfpm/core/src/db/schema/index.js';
 import {
@@ -19,7 +19,11 @@ import {
 } from '@osfpm/core/src/db/test-support.js';
 import type { Config } from './config.js';
 import { SESSION_COOKIE } from './auth/cookie.js';
-import { describeStartupFailure, startServer } from './server.js';
+import {
+  describeStartupFailure,
+  startServer,
+  type StartOptions,
+} from './server.js';
 import { TEST_DATA_KEYS } from './test-support.js';
 import { StartupAbortedError, type StartupSteps } from './startup.js';
 
@@ -205,6 +209,15 @@ describe('startServer', () => {
     } finally {
       await realClose();
     }
+  });
+
+  it('takes a PGlite test database only, by its type: a PostgreSQL handle would hold no in-use lock, so an offline command would not see the server', () => {
+    const optionsFor = (database: PostgresDb): StartOptions => ({
+      // @ts-expect-error A PostgreSQL handle is not a test database (pnpm typecheck).
+      testDatabase: database,
+    });
+
+    expect(typeof optionsFor).toBe('function');
   });
 
   it('starts on a test database it is given and opens nothing itself: no pool, and no connection for the in-use lock', async () => {
