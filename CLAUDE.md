@@ -104,11 +104,13 @@ Only the fictional demo production _The Last Withdrawal_ or invented data. Never
 ## Workflow
 
 - One prompt = one small PR. Conventional commits, one focused commit per task.
+- Commits are authored with the maintainer's GitHub no-reply address, never as Claude and never with a Co-Authored-By trailer.
 - Branches are named `type/pNN-slug`, for example `docs/p01b-claude-md`.
 - British spelling (organisation, licence) in code identifiers and docs.
 - Run the full test suite before every commit.
 - Tests that pin a list (audit categories, routes, errors, throttle) change in the same commit as the list.
 - Tests never rely on row order unless the query has ORDER BY; sort by id (UUIDv7) before comparing rows.
+- Test helpers that read server-wide views (`pg_locks`, `pg_stat_activity`) filter on the current database.
 - Before deliberately breaking code to check that a test catches it, commit or stash your work first, and undo the break with git, not by copying a backup file back.
 - If `node -v` does not match `.nvmrc`, or `pnpm` will not run, stop and tell the maintainer. Do not run the tools another way.
 - In a cloud session you may install the `.nvmrc` version with nvm. Never run the tools on another version.
