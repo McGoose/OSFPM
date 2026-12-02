@@ -2,8 +2,16 @@ import { EventEmitter } from 'node:events';
 import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
-import { createPgliteDatabase, guardTeardown } from './test-support.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { markDatabaseInUse } from './in-use.js';
+import {
+  createPgliteDatabase,
+  endInUseHolders,
+  guardTeardown,
+  inUseHolders,
+  testTargets,
+  type TestTarget,
+} from './test-support.js';
 
 /** The error PostgreSQL sends to a connection that `drop database ... with (force)` closes. */
 const shutdown = () =>
@@ -76,3 +84,47 @@ describe('createPgliteDatabase', () => {
     expect(client.closed).toBe(true);
   });
 });
+
+/** The PostgreSQL target, when `DATABASE_URL` names a server. */
+const postgres = testTargets.find((target) => target.name === 'postgres');
+
+/**
+ * `pg_locks` covers every database of the server, so a helper that reads it must
+ * keep to its own: test files run side by side, and a developer's server may hold its
+ * lock on the same PostgreSQL (CLAUDE.md, Workflow).
+ */
+describe.skipIf(postgres === undefined)(
+  'the in-use lock helpers, on PostgreSQL',
+  () => {
+    type Created = Awaited<ReturnType<TestTarget['create']>>;
+    let mine: Created;
+    let other: Created;
+    beforeEach(async () => {
+      mine = await postgres!.create();
+      other = await postgres!.create();
+    });
+    afterEach(async () => {
+      await mine.cleanup();
+      await other.cleanup();
+    });
+
+    it('count and end only the locks of their own database, never those of another', async () => {
+      // A server on another database of the same PostgreSQL holds its lock.
+      const elsewhere = markDatabaseInUse(
+        { driver: 'postgres', url: other.url! },
+        'server',
+      );
+      await elsewhere.attach();
+      try {
+        expect(await inUseHolders(other.database.db)).toBe(1);
+
+        expect(await inUseHolders(mine.database.db)).toBe(0);
+        expect(await endInUseHolders(mine.database.db)).toBe(0);
+        // The other server's lock is still there.
+        expect(await inUseHolders(other.database.db)).toBe(1);
+      } finally {
+        await elsewhere.close();
+      }
+    });
+  },
+);

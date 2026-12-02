@@ -214,12 +214,15 @@ export async function failureOf(action: () => PromiseLike<unknown>) {
  * How many sessions of the test database hold the in-use advisory lock
  * (`IN_USE_LOCK_KEY`), shared or exclusive: the servers and the command that are
  * running against it. PostgreSQL only. The API's tests call this, because they
- * have no `sql` of their own.
+ * have no `sql` of their own. `pg_locks` covers the whole server, so only this
+ * database's locks are counted: test files run side by side, and a developer's own
+ * server may hold its lock on the same PostgreSQL (CLAUDE.md, Workflow).
  */
 export async function inUseHolders(db: SchemaDb): Promise<number> {
   const result = (await db.execute(
     sql`select count(*)::int as held from pg_locks
         where locktype = 'advisory'
+          and database = (select oid from pg_database where datname = current_database())
           and ((classid::bigint << 32) | objid::bigint) = ${IN_USE_LOCK_KEY}::bigint`,
   )) as { rows: { held: number }[] };
   return Number(result.rows[0]!.held);
@@ -229,13 +232,15 @@ export async function inUseHolders(db: SchemaDb): Promise<number> {
  * Ends every session of the test database that holds the in-use advisory lock
  * (`pg_terminate_backend`), as a restart of the database would, and answers how many
  * it ended. PostgreSQL only. The API's tests call this, because they have no `sql`
- * of their own.
+ * of their own. Only this database's: another file's server, or a developer's, on
+ * the same PostgreSQL is never ended (see `inUseHolders`).
  */
 export async function endInUseHolders(db: SchemaDb): Promise<number> {
   const result = (await db.execute(
     sql`select count(*)::int as ended from (
           select pg_terminate_backend(pid) from pg_locks
           where locktype = 'advisory'
+            and database = (select oid from pg_database where datname = current_database())
             and ((classid::bigint << 32) | objid::bigint) = ${IN_USE_LOCK_KEY}::bigint
         ) ended`,
   )) as { rows: { ended: number }[] };
