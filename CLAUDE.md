@@ -10,7 +10,7 @@ Every client, including the future web app, uses the same public API.
 ## Stack
 
 - TypeScript (strict) on Node.js LTS.
-- PostgreSQL 16 or later for standard installs and PGlite for small installs, one Drizzle schema and one migration set.
+- PostgreSQL 16 or later; PGlite in memory for tests only. One Drizzle schema and one migration set.
 - Zod is the single source for validation, types and OpenAPI.
 - HTTP framework: Fastify 5, in `packages/api`, with `fastify-type-provider-zod` and `@fastify/swagger`. The web UI is not chosen yet: do not add one until a prompt says so.
 
@@ -111,6 +111,7 @@ Only the fictional demo production _The Last Withdrawal_ or invented data. Never
 - Tests never rely on row order unless the query has ORDER BY; sort by id (UUIDv7) before comparing rows.
 - Before deliberately breaking code to check that a test catches it, commit or stash your work first, and undo the break with git, not by copying a backup file back.
 - If `node -v` does not match `.nvmrc`, or `pnpm` will not run, stop and tell the maintainer. Do not run the tools another way.
+- In a cloud session you may install the `.nvmrc` version with nvm. Never run the tools on another version.
 - Ask before any change not listed in the prompt, and before adding any dependency the prompt does not name.
 - Read only the files a task needs; do not explore the repo for context.
 - Push branches by literal name. Never build a push refspec from a shell variable: an empty one deletes a remote branch.
@@ -132,7 +133,7 @@ Read-only reference at tag `prototype-final`. Port only what a prompt names.
 - Test: `pnpm test` (PGlite only)
 - Test on PostgreSQL too: `DATABASE_URL=postgres://user:pass@host:5432/postgres pnpm test`; tests create and drop their own throwaway databases.
 - No local PostgreSQL? See "Run the tests with Docker" in `README.md`.
-- Start the API (development): `OSFPM_DATA_DIR=./data pnpm --filter @osfpm/api start` for PGlite, or `DATABASE_URL=postgres://user:pass@host:5432/dbname pnpm --filter @osfpm/api start` for PostgreSQL; settings are in `packages/api/README.md`
+- Start the API (development): `DATABASE_URL=postgres://user:pass@host:5432/dbname pnpm --filter @osfpm/api start`, with `OSFPM_SECRET_KEY` and `OSFPM_PUBLIC_URL` set (the secret key and a local PostgreSQL: "Start the API" in `README.md`); settings are in `packages/api/README.md`
 - Admin command line: `pnpm --dir packages/api admin <command>` (`info`, `doctor`, `emergency-access`, `revoke-sessions`, `run-cleanups`); see "Admin command line" in `packages/api/README.md`. Use `--dir`, not `--filter`: `pnpm --filter` turns every failure into exit code 1.
 - Test the API only: `pnpm test packages/api` (it runs on PGlite, and on PostgreSQL too when `DATABASE_URL` is set)
 - Lint: `pnpm lint`
