@@ -9,7 +9,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.1",
     "drizzle-orm": "0.45.4",
     "otpauth": "9.6.0",
     "pg": "8.23.1",
@@ -17,7 +17,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.0",
+    "@electric-sql/pglite": "0.6.3",
     "@types/pg": "8.23.1",
     "drizzle-kit": "0.31.11"
   }
